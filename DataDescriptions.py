@@ -128,6 +128,12 @@ def get_data_sub_packet_type(new_data):
         out_string = "Type: 5 Camera\n"
     elif data_type == AssetDescription:
         out_string = "Type: 6 Asset\n"
+    elif data_type == IMUDescription:
+        out_string = "Type: 7 IMU\n"
+    elif data_type == GPIODescription:
+        out_string = "Type: 8 GPIO\n"
+    elif data_type == AnchorDescription:
+        out_string = "Type: 9 Anchor\n"
     elif data_type == None:
         out_string = "Type: None\n"
     else:
@@ -565,6 +571,69 @@ class AssetDescription:
         return out_string
 
 
+class IMUDescription:
+    """IMU Descriptions Class"""
+
+    order_num = 0
+
+    def __init__(self, name, imu_id, sensor_fused, rb_id):
+        self.name = name
+        self.imu_id = imu_id
+        self.sensor_fused = sensor_fused
+        self.rb_id = rb_id
+
+    def get_as_string(self, tab_str="..", level=0):
+        """Get IMU Description As String"""
+        out_tab_str = get_tab_str(tab_str, level)
+        out_string = f"{out_tab_str}IMU Tag Name:   {self.name}\n"
+        out_string += f"{out_tab_str}IMU ID:         {self.imu_id}\n"
+        out_string += f"{out_tab_str}Sensor Fused:   {self.sensor_fused}\n"
+        out_string += f"{out_tab_str}Rigid Body ID:  {self.rb_id}\n"
+        return out_string
+
+
+class GPIODescription:
+    """GPIO Descriptions Class"""
+
+    order_num = 0
+
+    def __init__(self, name, gpio_id, port_list=[]):
+        self.name = name
+        self.gpio_id = gpio_id
+        self.port_list = port_list
+        self.gpio_count = len(port_list)
+
+    def get_as_string(self, tab_str="..", level=0):
+        """Get GPIO Description as String"""
+        out_tab_str = get_tab_str(tab_str, level)
+        out_string = f"{out_tab_str}GPIO Name:      {self.name}\n"
+        out_string += f"{out_tab_str}GPIO ID:        {self.gpio_id}\n"
+        out_string += f"{out_tab_str}GPIO Port Count:{self.gpio_count}\n"
+        for i, port in enumerate(self.port_list):
+            out_string += f"{out_tab_str}GPIO Port {i}: {self.port_list[i]}\n"
+        return out_string
+
+
+class AnchorDescription:
+    """Anchor Description class"""
+
+    def __init__(self, name, position_vec3, id):
+        self.name = name
+        self.position = position_vec3
+        self.id = id
+
+    def get_as_string(self, tab_str="..", level=0):
+        """Get Anchor Description as a string"""
+        out_tab_str = get_tab_str(tab_str, level)
+        out_string = f"{out_tab_str}Name       : {self.name}\n"
+        out_string += (
+            f"{out_tab_str}Position   : [{self.position[0]:3.2f}, "
+            f"{self.position[1]:3.2f}, {self.position[2]:3.2f}]\n"
+        )
+        out_string += f"{out_tab_str}ID         : {self.id} \n"
+        return out_string
+
+
 # cDataDescriptions
 # Full data descriptions
 class DataDescriptions:
@@ -581,6 +650,9 @@ class DataDescriptions:
         self.force_plate_list = []
         self.device_list = []
         self.camera_list = []
+        self.imu_list = []
+        self.gpio_list = []
+        self.anchor_list = []
 
     def generate_order_name(self):
         """Generate the name for the order list based on the current length of the list"""
@@ -657,6 +729,33 @@ class DataDescriptions:
         self.data_order_dict[order_name] = ("camera_list", pos)
         self.camera_list.append(copy.deepcopy(newcamera))
 
+    def add_imu(self, newimu):
+        """Add new IMU"""
+        order_name = self.generate_order_name()
+
+        # generate order entry
+        pos = len(self.imu_list)
+        self.data_order_dict[order_name] = ("imu_list", pos)
+        self.imu_list.append(copy.deepcopy(newimu))
+
+    def add_gpio(self, newgpio):
+        """Adds new GPIO device"""
+        order_name = self.generate_order_name()
+
+        # generate order entry
+        pos = len(self.gpio_list)
+        self.data_order_dict[order_name] = ("gpio_list", pos)
+        self.gpio_list.append(copy.deepcopy(newgpio))
+
+    def add_anchor(self, newanchor):
+        """Adds new Anchor"""
+        order_name = self.generate_order_name()
+
+        # generate order entry
+        pos = len(self.anchor_list)
+        self.data_order_dict[order_name] = ("anchor_list", pos)
+        self.anchor_list.append(copy.deepcopy(newanchor))
+
     def add_data(self, new_data):
         """Add data based on data type"""
         data_type = type(new_data)
@@ -674,6 +773,12 @@ class DataDescriptions:
             self.add_camera(new_data)
         elif data_type == AssetDescription:
             self.add_asset(new_data)
+        elif data_type == IMUDescription:
+            self.add_imu(new_data)
+        elif data_type == GPIODescription:
+            self.add_gpio(new_data)
+        elif data_type == AnchorDescription:
+            self.add_anchor(new_data)
         elif data_type is None:
             data_type = None
         else:
@@ -704,6 +809,15 @@ class DataDescriptions:
 
         elif (list_name == "camera_list") and (pos_num < len(self.camera_list)):
             ret_value = self.camera_list[pos_num]
+
+        elif (list_name == "imu_list") and (pos_num < len(self.imu_list)):
+            ret_value = self.imu_list[pos_num]
+
+        elif (list_name == "gpio_list") and (pos_num < len(self.gpio_list)):
+            ret_value = self.gpio_list[pos_num]
+
+        elif (list_name == "anchor_list") and (pos_num < len(self.anchor_list)):
+            ret_value = self.anchor_list[pos_num]
 
         else:
             ret_value = None

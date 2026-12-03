@@ -103,6 +103,11 @@ class SkeletonData:
     def get_bone_by_id(self, bone_id: int) -> BoneData:
         return self.bones[bone_id]
 
+    def bone_names(self) -> dict[int, str]:
+        '''Builds a short summary of a skeleton's bones,
+        mapping each bone ID to its name.'''
+        return {bone_id: bone.bone_name for bone_id, bone in self.bones.items()}
+
     def create_armature(
         self,
         is_create_armature: bool = True,
@@ -239,6 +244,10 @@ class SkeletonRepository:
 
     @classmethod
     def append_skeleton(cls, skeleton: SkeletonData) -> None:
+        # keep the stored skeleton when Motive resends the same one
+        stored = cls.skeletons.get(skeleton.skeleton_id)
+        if stored is not None and stored.bone_names() == skeleton.bone_names():
+            return
         cls.skeletons[skeleton.skeleton_id] = skeleton
         cls.skeleton_name_to_id[skeleton.skeleton_name] = skeleton.skeleton_id
 
@@ -272,7 +281,10 @@ class SkeletonRepository:
 
     @classmethod
     def remove_render_object(cls, object: Object):
-        del SkeletonRepository.render_object_to_skeleton[object]
+        # build a new dict without this object to avoid KeyError.
+        cls.render_object_to_skeleton = {
+            o: s for o, s in cls.render_object_to_skeleton.items() if o is not object
+        }
 
     @classmethod
     def clear(cls):
