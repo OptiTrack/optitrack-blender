@@ -280,7 +280,10 @@ class AllocatedObjects(Panel):
                 row.alert = True
 
                 if key == "rigid_body":
-                    m_obj_name = existing_conn.assets_motive["rb_desc"][k]["name"]
+                    # assignments outlive an asset that was removed in Motive
+                    m_obj_name = "(not in Motive)"
+                    if k in existing_conn.assets_motive["rb_desc"]:
+                        m_obj_name = existing_conn.assets_motive["rb_desc"][k]["name"]
                     row.label(
                         text=b_obj_name + " : " + str(m_ID) + " : " + str(m_obj_name),
                         icon="OUTLINER_DATA_MESH",

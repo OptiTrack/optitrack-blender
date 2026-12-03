@@ -3,6 +3,7 @@ from bpy.app.handlers import persistent
 
 from .plugin_operators import ConnectOperator
 from .property_definitions import CustomObjectProperties
+from .repository.skeleton import SkeletonRepository
 
 
 @persistent
@@ -66,36 +67,13 @@ def object_handler(scene):
                 obj.name
             )  # assign object's name as one of the custom properties
 
-
-@persistent
-def model_change_handler(
-    scene,
-):  # if Motive's .tak is changed with already established connection in Blender
-    if ConnectOperator.connection_setup is not None:
-        existing_connection = ConnectOperator.connection_setup
-        if existing_connection.streaming_client is not None:
-            if existing_connection.indicate_model_changed == True:
-                print("True")
-                bpy.context.window_manager.connection_status = False
-                existing_connection.streaming_client.shutdown()
-                existing_connection.reset_to_initial()
-                existing_connection = None
-
-                for attr in dir(bpy.data):
-                    if "bpy_prop_collection" in str(type(getattr(bpy.data, attr))):
-                        for obj in getattr(bpy.data, attr):
-                            for custom_prop_name in list(obj.keys()):
-                                del obj[custom_prop_name]
-
-                # Deselect all objects
-                bpy.ops.object.select_all(action="DESELECT")
-
-                # Delete all custom properties
-                scene = bpy.context.scene
-                # Iterate over all custom properties in the scene
-                for prop_name in list(scene.keys()):
-                    if scene[prop_name].is_property:
-                        del scene[prop_name]
+            # Bind each armature object the first time it's seen
+            # to the skeleton in its dropdown
+            if (
+                asset_type == "skeleton"
+                and obj not in SkeletonRepository.render_object_to_skeleton
+            ):
+                SkeletonRepository.update_render_object(obj.obj_prop.skeletons, obj)
 
 
 @persistent
