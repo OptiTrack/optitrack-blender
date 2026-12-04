@@ -1,9 +1,9 @@
 import bpy
 
-# from .plugin_skeletons import skeletonDict
 from bpy.types import Panel
 
 from . import plugin_operators
+from .core import animation_lists
 from .icon_viewer import IconsLoader
 from .plugin_operators import ConnectOperator
 from .plugin_skeletons import MotiveArmatureOperator
@@ -57,8 +57,6 @@ class Connection(Panel):
 
     def draw(self, context):
         layout = self.layout
-        Scene = context.scene
-        initprop = Scene.init_prop
 
         row = layout.row(align=True)
         if context.window_manager.connection_status:
@@ -71,7 +69,8 @@ class Connection(Panel):
             row = layout.row(align=True)
             row.label(text="Motive Assets (ID: Name)")
             row = layout.row(align=True)
-            obj_ls = ConnectOperator.connection_setup.streaming_client.desc_dict
+            client = ConnectOperator.connection_setup.streaming_client
+            obj_ls = client.desc_dict if client else None
             if obj_ls:
                 box = layout.box()
                 for key, val in obj_ls.items():
@@ -213,38 +212,91 @@ class AssignObjects(Panel):
 
     def draw(self, context):
         layout = self.layout
+        obj = context.active_object or context.object
 
-        row = layout.row(align=True)
-        row.label(text="Assign Motive to Blender Asset:", icon="ARROW_LEFTRIGHT")
+        if not obj:
+            row = layout.row(align=True)
+            row.label(text="Select an object.")
+            return
 
-        layout.use_property_split = True
+        layout.use_property_split = False
 
         existing_conn = plugin_operators.ConnectOperator.connection_setup
-        # bad_obj_types = ['CAMERA', 'LIGHT']
         if existing_conn.streaming_client:
-            # existing_conn.get_rigid_body_dict(context)
             existing_conn.get_desc_dict(context)
-            # for obj in bpy.data.objects:
-            # if obj.type not in bad_obj_types:
-            if bpy.context.active_object.select_get():  # ==
-                obj = bpy.context.active_object
-                objprop = obj.obj_prop
+
+        objprop = getattr(obj, "obj_prop", None)
+
+        if obj.type in ["MESH", "EMPTY", "CAMERA"]:
+            row = layout.row(align=True)
+            row.label(text="Attach to Rigid Body:", icon="SNAP_INCREMENT")
+
+            if objprop and existing_conn.streaming_client:
                 row = layout.row(align=True)
-                obj_name = obj.name
-
-                if obj.type in ["MESH", "EMPTY", "CAMERA"]:
-                    row.prop(objprop, "rigid_bodies", text=obj_name)
-
-                if obj.type == "ARMATURE":
-                    row.prop(objprop, "skeletons", text=obj_name)
-
+                row.prop(objprop, "rigid_bodies", text=obj.name)
             else:
                 row = layout.row(align=True)
-                row.label(text="Select an object.")
+                row.label(text="Start the connection first.", icon="INFO")
 
-        else:
+        elif obj.type == "ARMATURE":
             row = layout.row(align=True)
-            row.label(text="Start the connection.")
+            row.label(text="Attach to Motive Skeleton:", icon="OUTLINER_OB_ARMATURE")
+
+            if objprop and existing_conn.streaming_client:
+                row = layout.row(align=True)
+                row.prop(objprop, "skeletons", text="")
+            else:
+                row = layout.row(align=True)
+                row.label(text="Start Motive connection to stream.", icon="INFO")
+
+            # Real-time character bone retargeting controls
+            self.draw_actor_retarget(layout, obj)
+
+    @staticmethod
+    def draw_actor_retarget(layout, obj):
+        layout.separator()
+
+        ctrl_box = layout.box()
+        ctrl_box.label(text="Actor Bone Mapping & Reference Pose:")
+        btn_row = ctrl_box.row(align=True)
+        btn_row.operator("motive.detect_actor_bones", text="Auto Detect", icon="AUTO")
+        btn_row.operator("motive.init_tpose", text="Set as T-Pose")
+        btn_row.operator("motive.reset_tpose", text="Reset to T-Pose")
+
+        custom_data = obj.get("CUSTOM")
+        if not (custom_data and custom_data.get("motive_tpose_bones")):
+            ctrl_box.label(text="Optional: Set reference T-Pose if needed.", icon="INFO")
+
+        draw_custom_scheme_controls(layout)
+
+        body_box = layout.box()
+        body_box.label(text="Body Bones:")
+        for bone_key in animation_lists.BODY_BONE_KEYS:
+            row = body_box.split(factor=0.34, align=True)
+            row.label(text=f"{bone_key}:")
+            row.prop_search(obj, f"motive_actor_{bone_key}", obj.pose, "bones", text="")
+
+        finger_box = layout.box()
+        finger_box.label(text="Hand & Finger Bones:", icon="VIEW_PAN")
+        for bone_key in animation_lists.FINGER_BONE_KEYS:
+            row = finger_box.split(factor=0.38, align=True)
+            row.label(text=f"{bone_key}:")
+            row.prop_search(obj, f"motive_actor_{bone_key}", obj.pose, "bones", text="")
+
+
+def draw_custom_scheme_controls(layout):
+    scheme_box = layout.box()
+    scheme_box.label(text="Custom Naming Schemes:")
+    scheme_box.operator("motive.save_custom_bones", text="Save Current Naming Scheme")
+
+    btn_row = scheme_box.row(align=True)
+    btn_row.scale_y = 0.95
+    btn_row.operator("motive.import_custom_schemes", text="Import")
+    btn_row.operator("motive.export_custom_schemes", text="Export")
+
+    clear_row = btn_row.row(align=True)
+    clear_row.alignment = "RIGHT"
+    clear_row.operator("motive.clear_custom_bones", text="", icon="X")
 
 
 class AllocatedObjects(Panel):
@@ -270,24 +322,35 @@ class AllocatedObjects(Panel):
     def draw(self, context):
         existing_conn = plugin_operators.ConnectOperator.connection_setup
         layout = self.layout
-        for key, val in existing_conn.assets_blender.items():  # assetType: m_ID: b_ID
-            for k, v in val.items():  # m_ID: b_ID
+        desc_source = (
+            existing_conn.assets_motive
+            or (existing_conn.streaming_client.desc_dict if existing_conn.streaming_client else {})
+            or {}
+        )
+        for key, val in list(existing_conn.assets_blender.items()):
+            for k, v in list(val.items()):
                 m_ID = k
-                b_ID = v["b_ID"]
-                b_obj_name = existing_conn.rev_assets_blender[v["b_ID"]]["obj"].name
+                b_ID = v.get("b_ID")
+                rev_entry = existing_conn.rev_assets_blender.get(b_ID)
+                if not rev_entry or not rev_entry.get("obj"):
+                    continue
+                try:
+                    b_obj_name = rev_entry["obj"].name
+                except ReferenceError:
+                    continue
 
                 row = layout.row(align=True)
                 row.alert = True
 
                 if key == "rigid_body":
-                    m_obj_name = existing_conn.assets_motive["rb_desc"][k]["name"]
+                    m_obj_name = desc_source.get("rb_desc", {}).get(k, {}).get("name", f"RB_{k}")
                     row.label(
                         text=b_obj_name + " : " + str(m_ID) + " : " + str(m_obj_name),
                         icon="OUTLINER_DATA_MESH",
                     )
 
                 elif key == "skeleton":
-                    m_obj_name = existing_conn.assets_motive["ske_desc"][k]["name"]
+                    m_obj_name = desc_source.get("ske_desc", {}).get(k, {}).get("name", f"Skeleton_{k}")
                     row.label(
                         text=b_obj_name + " : " + str(m_ID) + " : " + str(m_obj_name),
                         icon="OUTLINER_OB_ARMATURE",
@@ -315,26 +378,24 @@ class AllocatedArmatureBones(Panel):
                 "skeleton"
             ]:
                 return True
-        # return bool(plugin_operators.ConnectOperator.connection_setup.assets_blender['skeleton'])
 
     def draw(self, context):
         existing_conn = plugin_operators.ConnectOperator.connection_setup
         layout = self.layout
-        for key, val in existing_conn.assets_blender[
-            "skeleton"
-        ].items():  # assetType: m_ID: b_ID
+        desc_source = (
+            existing_conn.assets_motive
+            or (existing_conn.streaming_client.desc_dict if existing_conn.streaming_client else {})
+            or {}
+        )
+        for key, val in existing_conn.assets_blender.get("skeleton", {}).items():
+            ske_info = desc_source.get("ske_desc", {}).get(key, {})
             row = layout.row(align=True)
             row.alert = True
-            row.label(text=existing_conn.assets_motive["ske_desc"][key]["name"] + ": ")
-            for k, v in val["ske_rb_map"]["b_to_m"].items():  # m_ID: b_ID
+            row.label(text=ske_info.get("name", f"Skeleton_{key}") + ": ")
+            for k, v in val.get("ske_rb_map", {}).get("b_to_m", {}).items():
+                rb_name = ske_info.get("rb_id", {}).get(v, {}).get("name", str(v))
                 row = layout.row(align=True)
-                row.label(
-                    text=k
-                    + " : "
-                    + str(v)
-                    + " : "
-                    + existing_conn.assets_motive["ske_desc"][key]["rb_id"][v]["name"]
-                )
+                row.label(text=f"{k} : {v} : {rb_name}")
 
 
 class Info(Panel):
@@ -354,6 +415,8 @@ class Info(Panel):
             text="OptiTrack Documentation", icon_value=IconsLoader.get_icon("Info")
         )
         row = layout.row(align=True)
-        
-        row.operator("wm.url_open", text = "Website").url = "https://optitrack.com"
-        row.operator("wm.url_open", text = "Documentation").url = "https://docs.optitrack.com/plugins/optitrack-blender-plugin/optitrack-blender-plugin"
+
+        row.operator("wm.url_open", text="Website").url = "https://optitrack.com"
+        row.operator("wm.url_open", text="Documentation").url = (
+            "https://docs.optitrack.com/plugins/optitrack-blender-plugin/optitrack-blender-plugin"
+        )
