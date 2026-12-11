@@ -10,6 +10,8 @@ from bpy.types import (
     PoseBone,
 )
 
+from ..MoCapData import decode_timecode
+
 if bpy.app.version >= (5, 0, 0):
     from bpy.types import ActionChannelbagFCurves as ActionFCurves
 else:
@@ -63,6 +65,15 @@ class ActionRepositoryProtocol(Protocol):
     def keyframe_insert(
         cls,
         object: Object,
+        frame_num: int,
+    ):
+        raise NotImplementedError()
+
+    @classmethod
+    def timecode_keyframe_insert(
+        cls,
+        object: Object,
+        timecode: tuple[int, int],
         frame_num: int,
     ):
         raise NotImplementedError()
@@ -178,6 +189,18 @@ class ActionRepositoryBase(ActionRepositoryProtocol):
                     value=value,
                     options={"FAST"},
                 ),
+
+    # key Motive's timecode on a recorded asset.
+    # timecode is the raw (timecode, timecode_sub) pair from the NatNet frame.
+    @classmethod
+    def timecode_keyframe_insert(
+        cls,
+        object: Object,
+        timecode: tuple[int, int],
+        frame_num: int,
+    ):
+        object.obj_prop.timecode = decode_timecode(*timecode)
+        object.keyframe_insert(data_path="obj_prop.timecode", frame=frame_num)
 
 
 class ActionRepositoryWithSlot(ActionRepositoryBase):

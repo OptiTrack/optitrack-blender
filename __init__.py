@@ -47,6 +47,7 @@ def register():
         property_definitions.CustomSceneProperties,
         property_definitions.CustomObjectProperties,
         plugin_panels.InitialSettings,
+        plugin_panels.AdvancedSettings,
         plugin_panels.AssignObjects,
         plugin_panels.AllocatedObjects,
         plugin_panels.AllocatedArmatureBones,
@@ -79,6 +80,7 @@ def register():
     )
     bpy.app.handlers.depsgraph_update_post.append(app_handlers.object_handler)
     bpy.app.handlers.load_post.append(app_handlers.load_handler)
+    bpy.app.handlers.frame_change_post.append(app_handlers.recorded_timecode_redraw)
 
     repository.register()
 
@@ -97,6 +99,7 @@ def unregister():
         bpy.app.handlers.depsgraph_update_post.remove(app_handlers.object_handler)
 
     bpy.app.handlers.load_post.remove(app_handlers.load_handler)
+    bpy.app.handlers.frame_change_post.remove(app_handlers.recorded_timecode_redraw)
 
     repository.unregister()
 

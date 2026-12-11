@@ -123,6 +123,25 @@ def get_as_string(input_str):
         return input_str
 
 
+# Timecode Decoding Functions
+def decode_timecode(in_timecode, in_subframe_timecode):
+    """Takes in timecode and decodes it"""
+    hour = (in_timecode >> 24) & 255
+    minute = (in_timecode >> 16) & 255
+    second = (in_timecode >> 8) & 255
+    frame = in_timecode & 255
+    subframe = in_subframe_timecode
+
+    return hour, minute, second, frame, subframe
+
+
+def stringify_timecode(timecode, timecode_sub):
+    """prints out timecode"""
+    hour, minute, second, frame, subframe = decode_timecode(timecode, timecode_sub)
+    timecode_string = f"{hour:02}:{minute:02}:{second:02}:{frame:02}:{subframe:02}"
+    return timecode_string
+
+
 # MoCap Frame Classes
 class FramePrefixData:
     def __init__(self, frame_number):

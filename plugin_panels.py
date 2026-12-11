@@ -5,6 +5,7 @@ from bpy.types import Panel
 
 from . import plugin_operators
 from .icon_viewer import IconsLoader
+from .MoCapData import stringify_timecode
 from .plugin_operators import ConnectOperator
 from .plugin_skeletons import MotiveArmatureOperator
 from .repository.action import ActionRepository
@@ -45,6 +46,21 @@ class InitialSettings(Panel):
         row.label(text="Set Transmission Type to")
         row = box2.row(align=True)
         row.label(text="Multicast in Streaming Settings.")
+
+
+# contains rarely used setting toggles
+class AdvancedSettings(Panel):
+    bl_idname = "VIEW3D_PT_advanced_settings"
+    bl_label = "Advanced"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Motive"
+    bl_parent_id = "VIEW3D_PT_initial_settings"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        layout = self.layout
+        layout.prop(context.scene.init_prop, "redraw_recorded_timecode")
 
 
 class Connection(Panel):
@@ -126,6 +142,13 @@ class Connection(Panel):
                     icon_value=IconsLoader.get_icon("Awaiting"),
                 )
 
+            timecode = ConnectOperator.connection_setup.timecode
+            if timecode is not None:
+                row = layout.row(align=True)
+                row.label(
+                    text="Timecode: " + stringify_timecode(*timecode), icon="TIME"
+                )
+
         else:
             layout.operator(
                 plugin_operators.ConnectOperator.bl_idname,
@@ -205,7 +228,7 @@ class Recorder(Panel):
 # Object Properties Pane
 class AssignObjects(Panel):
     bl_idname = "OBJECT_PT_assign_objects"
-    bl_label = "Motive: Assign Assets"
+    bl_label = "Motive"
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
     bl_context = "object"
@@ -246,10 +269,18 @@ class AssignObjects(Panel):
             row = layout.row(align=True)
             row.label(text="Start the connection.")
 
+        # show the object's recorded timecode at the current frame
+        obj = context.object
+        # shown only on objects that were recorded onto
+        if obj is not None and obj.obj_prop.is_property_set("timecode"):
+            timecode = "%02d:%02d:%02d:%02d:%02d" % tuple(obj.obj_prop.timecode)
+            row = layout.row(align=True)
+            row.label(text="Recorded Timecode: " + timecode, icon="TIME")
+
 
 class AllocatedObjects(Panel):
     bl_idname = "OBJECT_PT_allocated_objects"
-    bl_label = "Motive: Assets in Use"
+    bl_label = "Assets in Use"
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
     bl_context = "object"
@@ -299,7 +330,7 @@ class AllocatedObjects(Panel):
 
 class AllocatedArmatureBones(Panel):
     bl_idname = "OBJECT_PT_allocated_arm_bones"
-    bl_label = "Motive: Skeleton Bones"
+    bl_label = "Skeleton Bones"
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
     bl_context = "object"

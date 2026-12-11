@@ -42,6 +42,7 @@ class ConnectionSetup:
         self.frame_start = 0
         self.live_record = False
         self.bone_convention = "FBX"
+        self.timecode = None
 
         FRAME_PER_SEC = 30
         self.SEC_PER_FRAME = 1 / FRAME_PER_SEC
@@ -60,6 +61,7 @@ class ConnectionSetup:
         self.frame_start = 0
         self.live_record = False
         self.bone_convention = "FBX"
+        self.timecode = None
 
         FRAME_PER_SEC = 30
         self.SEC_PER_FRAME = 1 / FRAME_PER_SEC
@@ -229,9 +231,12 @@ class ConnectionSetup:
                 (skeleton_id, skeleton_data, None, frame_num, "skeleton", frame_data)
             )
 
+        timecode = (data_dict["timecode"], data_dict["timecode_sub"])
+
         self.l.acquire()
         try:
-            self.q.put(values)
+            # queue asset values for frame and frame timecode
+            self.q.put((values, timecode))
         finally:
             self.l.release()
             bpy.app.timers.register(
@@ -243,7 +248,7 @@ class ConnectionSetup:
         try:
 
             if not self.q.empty():
-                q_vals = self.q.get()
+                q_vals, timecode = self.q.get()
 
                 current_frame = None
 
@@ -277,6 +282,9 @@ class ConnectionSetup:
                                         data_path="rotation_quaternion",
                                         frame=current_frame,
                                     )
+                                    ActionRepository.timecode_keyframe_insert(
+                                        my_obj, timecode, current_frame
+                                    )
 
                                 elif q_val[4] == "skeleton":
                                     (
@@ -291,6 +299,7 @@ class ConnectionSetup:
                                         keyframe_num=current_frame,
                                         target_skeleton_data=skeleton_data,
                                         frame_data=frame_data,
+                                        timecode=timecode,
                                     )
 
                             # selective keyframes
@@ -323,6 +332,9 @@ class ConnectionSetup:
                                             data_path="rotation_quaternion",
                                             frame=current_frame,
                                         )
+                                        ActionRepository.timecode_keyframe_insert(
+                                            my_obj, timecode, current_frame
+                                        )
                                     elif q_val[4] == "skeleton":
                                         (
                                             skeleton_id,
@@ -336,6 +348,7 @@ class ConnectionSetup:
                                             keyframe_num=current_frame,
                                             target_skeleton_data=skeleton_data,
                                             frame_data=frame_data,
+                                            timecode=timecode,
                                         )
 
                             # no recording
@@ -386,6 +399,9 @@ class ConnectionSetup:
                                         data_path="rotation_quaternion",
                                         frame=current_frame,
                                     )
+                                    ActionRepository.timecode_keyframe_insert(
+                                        my_obj, timecode, current_frame
+                                    )
                                 elif q_val[4] == "skeleton":
                                     (
                                         skeleton_id,
@@ -399,6 +415,7 @@ class ConnectionSetup:
                                         keyframe_num=current_frame,
                                         target_skeleton_data=skeleton_data,
                                         frame_data=frame_data,
+                                        timecode=timecode,
                                     )
 
                             # selective keyframes
@@ -429,6 +446,9 @@ class ConnectionSetup:
                                             data_path="rotation_quaternion",
                                             frame=current_frame,
                                         )
+                                        ActionRepository.timecode_keyframe_insert(
+                                            my_obj, timecode, current_frame
+                                        )
                                     elif q_val[4] == "skeleton":
                                         (
                                             skeleton_id,
@@ -442,6 +462,7 @@ class ConnectionSetup:
                                             keyframe_num=current_frame,
                                             target_skeleton_data=skeleton_data,
                                             frame_data=frame_data,
+                                            timecode=timecode,
                                         )
 
                             # no recording
@@ -467,6 +488,16 @@ class ConnectionSetup:
                     except KeyError:
                         # if object id updated in middle of the running .tak
                         pass
+
+                # show this frame's timecode in the Motive panel
+                self.timecode = timecode
+                for window in bpy.context.window_manager.windows:
+                    for area in window.screen.areas:
+                        if area.type == "VIEW_3D":
+                            for region in area.regions:
+                                if region.type == "UI":
+                                    # tag the 3D View sidebars for redraw
+                                    region.tag_redraw()
 
                 if current_frame is not None and (
                     time() - self.current_time >= self.SEC_PER_FRAME

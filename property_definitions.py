@@ -4,6 +4,7 @@ from bpy.props import (
     EnumProperty,
     FloatProperty,
     IntProperty,
+    IntVectorProperty,
     StringProperty,
 )
 from bpy.types import PropertyGroup
@@ -119,6 +120,12 @@ class CustomObjectProperties(PropertyGroup):
 
     obj_name: StringProperty(default="", options={"SKIP_SAVE"})
 
+    timecode: IntVectorProperty(
+        name="Motive Timecode",
+        description="Motive timecode: hours, minutes, seconds, frames, subframe",
+        size=5,
+    )
+
 
 class CustomSceneProperties(PropertyGroup):
     server_address: StringProperty(
@@ -130,3 +137,13 @@ class CustomSceneProperties(PropertyGroup):
     )
 
     custom_recording: BoolProperty(name="Record Frame Range", default=False)
+
+    redraw_recorded_timecode: BoolProperty(
+        name="Update Recorded Timecode Every Frame",
+        description=(
+            "Redraw the Object Properties editor on every frame change while the "
+            "active object has recorded timecode, so Recorded Timecode follows "
+            "playback. Turn off if it slows playback"
+        ),
+        default=True,
+    )

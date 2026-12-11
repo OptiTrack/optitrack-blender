@@ -1287,6 +1287,8 @@ class NatNetClient:
             data_dict["tracked_models_changed"] = tracked_models_changed
             data_dict["edit_mode"] = edit_mode
             data_dict["frame_number"] = frame_number
+            data_dict["timecode"] = timecode
+            data_dict["timecode_sub"] = timecode_sub
             # data_dict[ "rigid_body_count" ] = rigid_body_count
             # data_dict["rb_data"] = rb_data
             # data_dict[ "skeleton_count" ] = skeleton_count

@@ -204,6 +204,8 @@ class SkeletonData:
         object: Object,
         frame_data: dict[str, FrameData],
         keyframe_num: Optional[int] = None,
+        # (timecode, timecode_sub) to key with the frame
+        timecode: Optional[tuple[int, int]] = None,
     ):
         try:
             frames = frame_data
@@ -229,6 +231,12 @@ class SkeletonData:
                 ActionRepository.assign_action(object=object)
                 ActionRepository.keyframe_insert(
                     object=object,
+                    frame_num=keyframe_num,
+                )
+                # keys the timecode on the armature
+                ActionRepository.timecode_keyframe_insert(
+                    object=object,
+                    timecode=timecode,
                     frame_num=keyframe_num,
                 )
 
@@ -305,6 +313,7 @@ class SkeletonRepository:
         target_skeleton_data: SkeletonData,
         frame_data: dict[str, FrameData],
         keyframe_num: Optional[int] = None,
+        timecode: Optional[tuple[int, int]] = None,
     ):
         for object, skeleton_data in cls.render_object_to_skeleton.items():
             if skeleton_data is target_skeleton_data:
@@ -312,6 +321,7 @@ class SkeletonRepository:
                     object=object,
                     keyframe_num=keyframe_num,
                     frame_data=frame_data,
+                    timecode=timecode,
                 )
 
     @classmethod

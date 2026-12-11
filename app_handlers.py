@@ -92,3 +92,22 @@ def load_handler(dummy):  # every time a new file is loaded or created in Blende
                             del obj[custom_prop_name]
 
             bpy.ops.object.select_all(action="DESELECT")
+
+
+# redraw object properties on every frame change so the Motive panel's
+# "Recorded Timecode" value follows playback. Optional to improve performance.
+@persistent
+def recorded_timecode_redraw(scene, depsgraph):
+    obj = bpy.context.view_layer.objects.active
+    if (
+        not scene.init_prop.redraw_recorded_timecode
+        or obj is None
+        or not obj.obj_prop.is_property_set("timecode")
+    ):
+        return
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            if area.type == "PROPERTIES" and area.spaces.active.context == "OBJECT":
+                for region in area.regions:
+                    if region.type == "WINDOW":
+                        region.tag_redraw()
