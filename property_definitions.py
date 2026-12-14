@@ -35,21 +35,19 @@ def update_rb_list(self, context):
     b_obj_id = current_obj.id_data.session_uid
     existing_conn = ConnectOperator.connection_setup
 
+    # unassign the object from the rigid body it followed
+    rev_m_id = existing_conn.rev_assets_blender[b_obj_id]["m_ID"]
+    if rev_m_id != "None":
+        existing_conn.unassign_rigid_body(b_obj_id, rev_m_id)
+        existing_conn.rev_assets_blender[b_obj_id]["m_ID"] = "None"
+
     if m_id != "None":
         m_id = int(m_id)
-        if "rigid_body" in existing_conn.assets_blender:
-            existing_conn.assets_blender["rigid_body"][m_id] = {"b_ID": b_obj_id}
-        else:
-            existing_conn.assets_blender["rigid_body"] = {}
-            existing_conn.assets_blender["rigid_body"][m_id] = {"b_ID": b_obj_id}
+        # adds the object to the rigid body's animated objects
+        existing_conn.assign_rigid_body(b_obj_id, m_id)
         # existing_conn.rev_assets_blender[b_obj_id] = {'obj': current_obj, 'm_ID': m_id, \
         #                                                      'asset_type': 'rigid_body'}
         existing_conn.rev_assets_blender[b_obj_id]["m_ID"] = m_id
-    else:
-        rev_m_id = existing_conn.rev_assets_blender[b_obj_id]["m_ID"]
-        if rev_m_id != "None":
-            del existing_conn.assets_blender["rigid_body"][rev_m_id]
-            existing_conn.rev_assets_blender[b_obj_id]["m_ID"] = "None"
     # print("assets_blender: ", existing_conn.assets_blender)
     # print("rev_assets_blender: ", existing_conn.rev_assets_blender)
 
@@ -130,3 +128,14 @@ class CustomSceneProperties(PropertyGroup):
     )
 
     custom_recording: BoolProperty(name="Record Frame Range", default=False)
+
+    # record on the scene's clock. off by default.
+    resample_recording: BoolProperty(
+        name="Resample to Scene Frame Rate",
+        description=(
+            "When disabled, every Motive frame becomes its own frame. "
+            "When enabled, recording generates keys at the scene's frame rate "
+            "so recordings play back at real speed."
+        ),
+        default=False,
+    )

@@ -70,6 +70,21 @@ def register():
     for cls in classes:
         bpy.utils.register_class(cls)
 
+    bpy.types.WindowManager.connection_status = bpy.props.BoolProperty(
+        name="Connection Status", default=False
+    )
+    bpy.types.WindowManager.start_status = bpy.props.BoolProperty(
+        name="Start Status", default=False
+    )
+    # Record Frame Range
+    bpy.types.WindowManager.record1_status = bpy.props.BoolProperty(
+        name="Record Status", default=False
+    )
+    # Record
+    bpy.types.WindowManager.record2_status = bpy.props.BoolProperty(
+        name="Record Status", default=False
+    )
+
     icon_viewer.IconsLoader.registering_icons()
     bpy.types.Scene.init_prop = bpy.props.PointerProperty(
         type=property_definitions.CustomSceneProperties
@@ -84,10 +99,27 @@ def register():
 
 
 def unregister():
-    from . import app_handlers, icon_viewer, repository
+    from . import app_handlers, icon_viewer, plugin_operators, repository
+
+    # stop NatNet threads, unregister the tick timer,
+    # and reset the plugin's properties when the plugin is disabled.
+    conn = plugin_operators.ConnectOperator.connection_setup
+    conn.stop_button_clicked(bpy.context)
+    conn.reset_to_initial()
+    plugin_operators.reset_plugin_properties()
+    if conn.tick_timer is not None and bpy.app.timers.is_registered(
+        conn.tick_timer
+    ):
+        bpy.app.timers.unregister(conn.tick_timer)
+    conn.tick_timer = None
 
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)
+
+    del bpy.types.WindowManager.connection_status
+    del bpy.types.WindowManager.start_status
+    del bpy.types.WindowManager.record1_status
+    del bpy.types.WindowManager.record2_status
 
     del bpy.types.Scene.init_prop
     del bpy.types.Object.obj_prop

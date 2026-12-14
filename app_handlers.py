@@ -1,7 +1,7 @@
 import bpy
 from bpy.app.handlers import persistent
 
-from .plugin_operators import ConnectOperator
+from .plugin_operators import ConnectOperator, reset_plugin_properties
 from .property_definitions import CustomObjectProperties
 from .repository.skeleton import SkeletonRepository
 
@@ -31,14 +31,11 @@ def object_handler(scene):
         if deleted_ids:
             for (
                 id
-            ) in deleted_ids:  # if object deleted, update the dictionaries accordingly
-                if id[1] == None:
-                    del existing_conn.rev_assets_blender[id[0]]
-                else:
-                    if id[2] in existing_conn.assets_blender:
-                        if id[1] in existing_conn.assets_blender[id[2]]:
-                            del existing_conn.assets_blender[id[2]][id[1]]
-                    del existing_conn.rev_assets_blender[id[0]]
+            ) in deleted_ids:
+                # remove the deleted object from its rigid body
+                if id[1] != "None":
+                    existing_conn.unassign_rigid_body(id[0], id[1])
+                del existing_conn.rev_assets_blender[id[0]]
                 print("Object deleted, ID: ", id)
 
         for (
@@ -85,10 +82,6 @@ def load_handler(dummy):  # every time a new file is loaded or created in Blende
             existing_connection.streaming_client.shutdown()
             existing_connection.reset_to_initial()
 
-            for attr in dir(bpy.data):
-                if "bpy_prop_collection" in str(type(getattr(bpy.data, attr))):
-                    for obj in getattr(bpy.data, attr):
-                        for custom_prop_name in list(obj.keys()):
-                            del obj[custom_prop_name]
+            reset_plugin_properties()
 
             bpy.ops.object.select_all(action="DESELECT")

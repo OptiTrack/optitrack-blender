@@ -1,8 +1,9 @@
 import ipaddress
+import struct
 import sys
 from queue import Queue
 from threading import Lock
-from time import time
+from time import sleep, time
 
 import bpy
 import mathutils
@@ -12,20 +13,26 @@ from .Modified_NatNetClient import NatNetClient
 from .repository.action import ActionRepository
 from .repository.skeleton import SkeletonRepository
 
-# Define a custom property to track states
-bpy.types.WindowManager.connection_status = bpy.props.BoolProperty(
-    name="Connection Status", default=False
-)
-bpy.types.WindowManager.start_status = bpy.props.BoolProperty(
-    name="Start Status", default=False
-)
-# 1 - selective keyframes, 2 - no definitive keyframes
-bpy.types.WindowManager.record1_status = bpy.props.BoolProperty(
-    name="Record Status", default=False
-)
-bpy.types.WindowManager.record2_status = bpy.props.BoolProperty(
-    name="Record Status", default=False
-)
+
+def reset_plugin_properties():
+    """Reset the plugin's own properties when the connection stops.
+    Keeps user settings in the Motive menu."""
+    wm = bpy.context.window_manager
+    wm.connection_status = False
+    wm.start_status = False
+    wm.record1_status = False
+    wm.record2_status = False
+    # clears the dropdowns without running their update functions
+    for obj in bpy.data.objects:
+        obj.obj_prop.property_unset("rigid_bodies")
+        obj.obj_prop.property_unset("skeletons")
+
+
+TICK_INTERVAL_SECONDS = 1 / 120 # 120 Hz
+FRAME_BUDGET_SECONDS = 0.008    # 8 ms
+
+# how long Start Connection waits for Motive to answer.
+SERVER_TIMEOUT_SECONDS = 3.0
 
 
 class ConnectionSetup:
@@ -42,6 +49,13 @@ class ConnectionSetup:
         self.frame_start = 0
         self.live_record = False
         self.bone_convention = "FBX"
+        # the registered tick() timer, or None when it isn't running
+        self.tick_timer = None
+        # ratio of scene frames per Motive frame while recording with
+        # Resample to Scene Frame Rate enabled, otherwise None
+        self.resample_ratio = None
+        # the last rotation received for each rigid body, mapped by Motive ID
+        self.last_rb_rot = {}
 
         FRAME_PER_SEC = 30
         self.SEC_PER_FRAME = 1 / FRAME_PER_SEC
@@ -60,6 +74,8 @@ class ConnectionSetup:
         self.frame_start = 0
         self.live_record = False
         self.bone_convention = "FBX"
+        self.resample_ratio = None
+        self.last_rb_rot = {}
 
         FRAME_PER_SEC = 30
         self.SEC_PER_FRAME = 1 / FRAME_PER_SEC
@@ -77,7 +93,27 @@ class ConnectionSetup:
             self.streaming_client.set_server_address(dict["serverAddress"])
             self.streaming_client.set_use_multicast(dict["use_multicast"])
 
-            self.is_running = self.streaming_client.run()
+            # return an error message when the sockets didn't open
+            # or when Motive didn't answer the connect request.
+            try:
+                self.is_running = self.streaming_client.run()
+            except OSError:
+                # A Client IP that isn't this computer's raises OSError
+                # while the multicast socket is set up.
+                self.is_running = False
+            if not self.is_running:
+                return (
+                    "Couldn't open a connection on Client IP "
+                    + dict["clientAddress"]
+                    + ". Check that it's this computer's IP address."
+                )
+            if not self.wait_for_server():
+                self.streaming_client.shutdown()
+                return (
+                    "Motive didn't respond at Server IP "
+                    + dict["serverAddress"]
+                    + ". Check that Motive is running and streaming."
+                )
 
             # send commands to Motive to change its settings
             if self.is_running:
@@ -117,6 +153,42 @@ class ConnectionSetup:
             # Update start state
             context.window_manager.start_status = True
 
+            # start the tick that applies frames.
+            # persistent so a file load doesn't remove it,
+            # tick() stops itself.
+            if self.tick_timer is None:
+                self.tick_timer = self.tick
+                bpy.app.timers.register(
+                    self.tick_timer,
+                    first_interval=TICK_INTERVAL_SECONDS,
+                    persistent=True,
+                )
+
+    def wait_for_server(self):
+        """Wait for Motive's answer to a connect request."""
+        deadline = time() + SERVER_TIMEOUT_SECONDS
+        # connected() turns True once Motive's server info arrives.
+        while not self.streaming_client.connected() and time() < deadline:
+            sleep(0.01)
+        return self.streaming_client.connected()
+
+    def assign_rigid_body(self, b_id, m_id):
+        """Assigns a Motive rigid body a new Blender object to animate."""
+        rb_objects = self.assets_blender.setdefault("rigid_body", {})
+        rb_objects[m_id] = rb_objects.get(m_id, frozenset()) | {b_id}
+
+    def unassign_rigid_body(self, b_id, m_id):
+        """Removes a Blender object from the set
+        of objects assigned to a Motive rigid body."""
+        rb_objects = self.assets_blender.get("rigid_body", {})
+        # new set prevents the NatNet thread from
+        # reading a set while it's being edited
+        remaining = rb_objects.get(m_id, frozenset()) - {b_id}
+        if remaining:
+            rb_objects[m_id] = remaining
+        else:
+            rb_objects.pop(m_id, None)
+
     def get_desc_dict(self, context):
         '''Array of all rigid bodies in the .tak file.
         Keep the rigid body assignments when Motive's asset list changes.
@@ -126,8 +198,51 @@ class ConnectionSetup:
         self.assets_motive = self.streaming_client.desc_dict
 
     def request_data_descriptions(self, s_client, context):
-        # Request the model definitions
-        return_code = s_client.send_modeldef_command()
+        """Requests fresh data descriptions of the scene from Motive.
+        Motive's reply arrives later on the NatNet command thread,
+        which stores it in the client's desc_dict."""
+        s_client.send_modeldef_command()
+
+    def request_frame_rate(self):
+        """Asks Motive for its frame rate. Motive answers with a 4-byte float.
+        Returns None if no answer arrives within a second."""
+        client = self.streaming_client
+        client.command_response = None
+        client.send_command("FrameRate")
+        deadline = time() + 1.0
+        while client.command_response is None and time() < deadline:
+            sleep(0.01)
+        if client.command_response is None:
+            return None
+        (frame_rate,) = struct.unpack("<f", client.command_response)
+        return frame_rate
+
+    def start_resampling(self, context):
+        """With Resample to Scene Frame Rate on, compute how many
+        scene frames each Motive frame spans. Returns False if Motive's
+        frame rate couldn't be read."""
+        self.resample_ratio = None
+        if not context.scene.init_prop.resample_recording:
+            return True
+        motive_fps = self.request_frame_rate()
+        if not motive_fps:
+            return False
+        render = context.scene.render
+        self.resample_ratio = render.fps / render.fps_base / motive_fps
+        return True
+
+    def resample_frame(self, q_vals):
+        """Resample recorded Motive frames to the scene's frame rate.
+        Each scene frame is keyed from its nearest Motive frame,
+        intermediate Motive frames are dropped."""
+        resampled = []
+        for q_val in q_vals:
+            exact = q_val[3] * self.resample_ratio
+            scene_frame = round(exact)
+            # for equally close Motive frames, the later one wins.
+            if abs(exact - scene_frame) <= self.resample_ratio / 2 + 1e-6:
+                resampled.append(q_val[:3] + (scene_frame,) + q_val[4:])
+        return resampled
 
     def add_ls(self, ls1, ls2):
         added = list()
@@ -204,20 +319,26 @@ class ConnectionSetup:
 
         values = []
 
+        # one entry per object assigned to the rigid body
+        rb_objects = self.assets_blender.get("rigid_body", {})
         for key1 in data_dict["rb_data"]:
-            if ("rigid_body" in self.assets_blender) and (
-                key1 in self.assets_blender["rigid_body"]
-            ):
+            b_ids = rb_objects.get(key1)
+            if b_ids:
                 m_val = data_dict["rb_data"][key1]  # rb.m_id = key1
-                b_id = self.assets_blender["rigid_body"][key1]["b_ID"]
 
                 # Z-Up with quats
                 pos1 = self.quat_loc_yup_zup(m_val["pos"])
                 rot1 = self.quat_rot_yup_zup(m_val["rot"])
+                # keep the sign of the rigid body's previous rotation
+                prev_rot = self.last_rb_rot.get(key1)
+                if prev_rot is not None and rot1.dot(prev_rot) < 0:
+                    rot1.negate()
+                self.last_rb_rot[key1] = rot1
 
                 # sequence -> (assetID, pos, rot, frame_num, assetType, ske_rb)
-                value = (b_id, pos1, rot1, frame_num, "rigid_body", None)
-                values.append(value)
+                for b_id in b_ids:
+                    value = (b_id, pos1, rot1, frame_num, "rigid_body", None)
+                    values.append(value)
 
         for skeleton_id, frame_data in data_dict["ske_data"].items():
             # skip a skeleton whose description hasn't arrived yet
@@ -229,14 +350,29 @@ class ConnectionSetup:
                 (skeleton_id, skeleton_data, None, frame_num, "skeleton", frame_data)
             )
 
-        self.l.acquire()
-        try:
-            self.q.put(values)
-        finally:
-            self.l.release()
-            bpy.app.timers.register(
-                self.update_object_loc, first_interval=1 / 120
-            )  # freq = 120 Hz
+        # hand the frame to tick() and return
+        self.q.put(values)
+
+    def tick(self):
+        """Applies queued frames once per tick interval.
+        While recording, frames are processed in order within a work budget.
+        Otherwise, older frames are dropped to keep the live view current.
+        Stops when receiving has stopped and the queue is empty."""
+        wm = bpy.context.window_manager
+        if not wm.start_status and self.q.empty():
+            self.tick_timer = None
+            return None
+        if wm.record1_status or wm.record2_status:
+            # process frames in order, limiting work to budget
+            budget_end = time() + FRAME_BUDGET_SECONDS
+            while not self.q.empty() and time() < budget_end:
+                self.update_object_loc()
+        else:
+            # drop older frames to prevent the live view from falling behind.
+            while self.q.qsize() > 1:
+                self.q.get()
+            self.update_object_loc()
+        return TICK_INTERVAL_SECONDS
 
     def update_object_loc(self):
         self.l.acquire()
@@ -244,6 +380,13 @@ class ConnectionSetup:
 
             if not self.q.empty():
                 q_vals = self.q.get()
+
+                # resample while recording if enabled
+                if self.resample_ratio is not None and (
+                    bpy.context.window_manager.record1_status
+                    or bpy.context.window_manager.record2_status
+                ):
+                    q_vals = self.resample_frame(q_vals)
 
                 current_frame = None
 
@@ -269,13 +412,8 @@ class ConnectionSetup:
                                     my_obj.rotation_quaternion = q_val[2]
 
                                     ActionRepository.assign_action(my_obj)
-                                    my_obj.keyframe_insert(
-                                        data_path="location", frame=current_frame
-                                    )
-
-                                    my_obj.keyframe_insert(
-                                        data_path="rotation_quaternion",
-                                        frame=current_frame,
+                                    ActionRepository.object_keyframe_insert(
+                                        my_obj, current_frame
                                     )
 
                                 elif q_val[4] == "skeleton":
@@ -315,13 +453,8 @@ class ConnectionSetup:
                                         my_obj.rotation_quaternion = q_val[2]
 
                                         ActionRepository.assign_action(my_obj)
-                                        my_obj.keyframe_insert(
-                                            data_path="location",
-                                            frame=current_frame,
-                                        )
-                                        my_obj.keyframe_insert(
-                                            data_path="rotation_quaternion",
-                                            frame=current_frame,
+                                        ActionRepository.object_keyframe_insert(
+                                            my_obj, current_frame
                                         )
                                     elif q_val[4] == "skeleton":
                                         (
@@ -379,12 +512,8 @@ class ConnectionSetup:
                                     my_obj.rotation_quaternion = q_val[2]
 
                                     ActionRepository.assign_action(my_obj)
-                                    my_obj.keyframe_insert(
-                                        data_path="location", frame=current_frame
-                                    )
-                                    my_obj.keyframe_insert(
-                                        data_path="rotation_quaternion",
-                                        frame=current_frame,
+                                    ActionRepository.object_keyframe_insert(
+                                        my_obj, current_frame
                                     )
                                 elif q_val[4] == "skeleton":
                                     (
@@ -421,13 +550,8 @@ class ConnectionSetup:
                                         my_obj.rotation_quaternion = q_val[2]
 
                                         ActionRepository.assign_action(my_obj)
-                                        my_obj.keyframe_insert(
-                                            data_path="location",
-                                            frame=current_frame,
-                                        )
-                                        my_obj.keyframe_insert(
-                                            data_path="rotation_quaternion",
-                                            frame=current_frame,
+                                        ActionRepository.object_keyframe_insert(
+                                            my_obj, current_frame
                                         )
                                     elif q_val[4] == "skeleton":
                                         (
@@ -535,20 +659,24 @@ class ConnectOperator(Operator):
 
             conn.streaming_client = NatNetClient()
         try:
-            conn.connect_button_clicked(optionsDict, context)
+            error = conn.connect_button_clicked(optionsDict, context)
+            if error is not None:
+                conn.streaming_client = None
+                self.report({"ERROR"}, error)
+                return {"CANCELLED"}
             conn.request_data_descriptions(conn.streaming_client, context)
             print("connected")
             from .app_handlers import object_handler
 
             object_handler(context.scene)
         except Exception as e:
+            # stop the NatNet threads before dropping the client
+            if conn.streaming_client is not None and conn.is_running:
+                conn.streaming_client.shutdown()
             conn.streaming_client = None
             context.window_manager.connection_status = False
-            if "'NoneType' object has no attribute 'sendto'" in str(e):
-                self.report({"ERROR"}, f"Your Motive is not set to Multicast")
-            else:
-                self.report({"ERROR"}, f"Check Toggle System Console")
-                print("error: ", e)
+            self.report({"ERROR"}, f"Check Toggle System Console")
+            print("error: ", e)
             return {"CANCELLED"}
 
         return {"FINISHED"}
@@ -588,6 +716,11 @@ class PauseOperator(Operator):
         return {"FINISHED"}
 
 
+RESAMPLE_FAILED_MESSAGE = (
+    "Couldn't get Motive's frame rate. Recording without resampling."
+)
+
+
 class StartRecordOperator(Operator):
     bl_idname = "wm.start_record2"
     bl_description = "Start recording"
@@ -596,6 +729,9 @@ class StartRecordOperator(Operator):
     def execute(self, context):
         ActionRepository.cache_fcurves(SkeletonRepository.get_render_skeletons())
         if ConnectOperator.connection_setup is not None:
+            # set up Resample to Scene Frame Rate
+            if not ConnectOperator.connection_setup.start_resampling(context):
+                self.report({"WARNING"}, RESAMPLE_FAILED_MESSAGE)
             context.window_manager.record2_status = True
             context.window_manager.record1_status = False
         return {"FINISHED"}
@@ -607,9 +743,15 @@ class StopRecordOperator(Operator):
     bl_label = "Stop"
 
     def execute(self, context):
+        # keys the frames that arrived before Stop was pressed
+        conn = ConnectOperator.connection_setup
+        for _ in range(conn.q.qsize()):
+            conn.update_object_loc()
         if ConnectOperator.connection_setup is not None:
             context.window_manager.record2_status = False
             ConnectOperator.connection_setup.live_record = False
+        # recalculate the handles of the keys
+        ActionRepository.update_fcurves()
         return {"FINISHED"}
 
 
@@ -639,6 +781,9 @@ class StartFrameRecordOperator(Operator):
     def execute(self, context):
         ActionRepository.cache_fcurves(SkeletonRepository.get_render_skeletons())
         if ConnectOperator.connection_setup is not None:
+            # set up Resample to Scene Frame Rate
+            if not ConnectOperator.connection_setup.start_resampling(context):
+                self.report({"WARNING"}, RESAMPLE_FAILED_MESSAGE)
             context.window_manager.record1_status = True
             context.window_manager.record2_status = False
         return {"FINISHED"}
@@ -650,8 +795,15 @@ class StopFrameRecordOperator(Operator):
     bl_label = "Stop"
 
     def execute(self, context):
+        # keys the frames that arrived before Stop was pressed
+        conn = ConnectOperator.connection_setup
+        for _ in range(conn.q.qsize()):
+            conn.update_object_loc()
         if ConnectOperator.connection_setup is not None:
             context.window_manager.record1_status = False
+            ConnectOperator.connection_setup.live_record = False
+        # recalculate the handles of the keys
+        ActionRepository.update_fcurves()
         return {"FINISHED"}
 
 
@@ -688,11 +840,7 @@ class ResetOperator(Operator):
 
         existing_connection = None
 
-        for attr in dir(bpy.data):
-            if "bpy_prop_collection" in str(type(getattr(bpy.data, attr))):
-                for obj in getattr(bpy.data, attr):
-                    for custom_prop_name in list(obj.keys()):
-                        del obj[custom_prop_name]
+        reset_plugin_properties()
 
         # Deselect all objects
         bpy.ops.object.select_all(action="DESELECT")

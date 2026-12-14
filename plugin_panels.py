@@ -9,6 +9,8 @@ from .plugin_operators import ConnectOperator
 from .plugin_skeletons import MotiveArmatureOperator
 from .repository.action import ActionRepository
 
+from .repository.skeleton import SkeletonRepository
+
 
 class PluginMotive(Panel):
     bl_idname = "VIEW3D_PT_plugin_motive"
@@ -165,6 +167,15 @@ class Recorder(Panel):
                     icon_value=IconsLoader.get_icon("Record"),
                 )
 
+            # read when recording starts
+            row = layout.row(align=True)
+            # locked while recording
+            row.enabled = not (
+                context.window_manager.record1_status
+                or context.window_manager.record2_status
+            )
+            row.prop(initprop, "resample_recording")
+
             row = layout.row(align=True)
             row.prop(initprop, "custom_recording")
 
@@ -261,40 +272,45 @@ class AllocatedObjects(Panel):
         cls, context
     ):  # sub panel created only if there are assigned motive objects to show
         d = plugin_operators.ConnectOperator.connection_setup.assets_blender
-        if d:
-            if ("rigid_body" in d and bool(d["rigid_body"])) or (
-                "skeleton" in d and bool(d["skeleton"])
-            ):
-                return True
+        return bool(d.get("rigid_body")) or bool(
+            SkeletonRepository.get_render_skeletons()
+        )
 
     def draw(self, context):
         existing_conn = plugin_operators.ConnectOperator.connection_setup
         layout = self.layout
-        for key, val in existing_conn.assets_blender.items():  # assetType: m_ID: b_ID
-            for k, v in val.items():  # m_ID: b_ID
-                m_ID = k
-                b_ID = v["b_ID"]
-                b_obj_name = existing_conn.rev_assets_blender[v["b_ID"]]["obj"].name
-
+        # each rigid body can animate multiple objects
+        rb_desc = existing_conn.assets_motive.get("rb_desc", {})
+        for m_ID, b_IDs in existing_conn.assets_blender.get("rigid_body", {}).items():
+            # assignments outlive an asset that was removed in Motive
+            m_obj_name = rb_desc.get(m_ID, {}).get("name", "(not in Motive)")
+            for b_ID in b_IDs:
+                b_obj_name = existing_conn.rev_assets_blender[b_ID]["obj"].name
                 row = layout.row(align=True)
                 row.alert = True
+                row.label(
+                    text=b_obj_name + " : " + str(m_ID) + " : " + str(m_obj_name),
+                    icon="OUTLINER_DATA_MESH",
+                )
 
-                if key == "rigid_body":
-                    # assignments outlive an asset that was removed in Motive
-                    m_obj_name = "(not in Motive)"
-                    if k in existing_conn.assets_motive["rb_desc"]:
-                        m_obj_name = existing_conn.assets_motive["rb_desc"][k]["name"]
-                    row.label(
-                        text=b_obj_name + " : " + str(m_ID) + " : " + str(m_obj_name),
-                        icon="OUTLINER_DATA_MESH",
-                    )
-
-                elif key == "skeleton":
-                    m_obj_name = existing_conn.assets_motive["ske_desc"][k]["name"]
-                    row.label(
-                        text=b_obj_name + " : " + str(m_ID) + " : " + str(m_obj_name),
-                        icon="OUTLINER_OB_ARMATURE",
-                    )
+        for obj, skeleton in SkeletonRepository.render_object_to_skeleton.items():
+            if skeleton is None:
+                continue
+            # skip armatures deleted since they were assigned
+            try:
+                b_obj_name = obj.name
+            except ReferenceError:
+                continue
+            row = layout.row(align=True)
+            row.alert = True
+            row.label(
+                text=b_obj_name
+                + " : "
+                + str(skeleton.skeleton_id)
+                + " : "
+                + skeleton.skeleton_name,
+                icon="OUTLINER_OB_ARMATURE",
+            )
 
 
 class AllocatedArmatureBones(Panel):

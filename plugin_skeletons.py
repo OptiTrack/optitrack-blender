@@ -1,5 +1,6 @@
 from bpy.types import Operator
 
+from .plugin_operators import ConnectOperator
 from .repository.skeleton import SkeletonRepository
 
 
@@ -10,5 +11,6 @@ class MotiveArmatureOperator(Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
+        ConnectOperator.connection_setup.get_desc_dict(context)
         SkeletonRepository.create_armatures()
         return {"FINISHED"}

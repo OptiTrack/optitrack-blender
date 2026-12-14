@@ -94,6 +94,8 @@ class NatNetClient:
         self.new_frame_listener = None
         self.rb_listener = None
         self.data_listener = None
+        # raw bytes of the last 4-byte command response
+        self.command_response = None
 
         # Set Application Name
         self.__application_name = "Not Set"
@@ -2351,6 +2353,8 @@ class NatNetClient:
             trace("Message ID  : %3.1d NAT_RESPONSE" % message_id)
             trace("Packet Size : ", packet_size)
             if packet_size == 4:
+                # keep the raw response
+                self.command_response = bytes(data[offset : offset + 4])
                 command_response = int.from_bytes(
                     data[offset : offset + 4], byteorder="little", signed=True
                 )

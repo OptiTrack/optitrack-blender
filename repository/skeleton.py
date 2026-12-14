@@ -118,6 +118,11 @@ class SkeletonData:
             bpy.context.collection.objects.link(armature_object)
             bpy.context.view_layer.objects.active = armature_object
 
+            # assigns the new armature to its associated Motive skeleton
+            if is_create_armature:
+                armature_object.obj_prop.obj_name = armature_object.name
+                armature_object.obj_prop.skeletons = str(self.skeleton_id)
+
             def get_bone_direction(head: Vector) -> Vector:
                 heap_head = self.bones[0].child.get_blender_global_pos()
                 offset = head - heap_head
@@ -221,11 +226,13 @@ class SkeletonData:
                 else:
                     frame_rot = frames[bone.bone_name].quaternion_rotation
                     pose_bone.rotation_mode = "QUATERNION"
-                    pose_bone.rotation_quaternion = bone.get_blender_frame_rot(
-                        frame_rot=frame_rot,
-                    )
+                    # keep the sign of the bone's previous rotation.
+                    rot = bone.get_blender_frame_rot(frame_rot=frame_rot)
+                    if rot.dot(pose_bone.rotation_quaternion) < 0:
+                        rot.negate()
+                    pose_bone.rotation_quaternion = rot
 
-            if keyframe_num:
+            if keyframe_num is not None:
                 ActionRepository.assign_action(object=object)
                 ActionRepository.keyframe_insert(
                     object=object,
@@ -253,9 +260,12 @@ class SkeletonRepository:
 
     @classmethod
     def set_transform_matrix(cls) -> None:
+        # restore the user's active object after armature creation
+        active_object = bpy.context.view_layer.objects.active
         for skeleton in cls.skeletons.values():
             if skeleton.bones[0].transform_matrix is None:
                 skeleton.create_armature(is_create_armature=False)
+        bpy.context.view_layer.objects.active = active_object
 
     @classmethod
     def create_armatures(
