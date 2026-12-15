@@ -121,17 +121,11 @@ class ConnectionSetup:
         self.SEC_PER_FRAME = 1 / FRAME_PER_SEC
         self.current_time = time()
 
-    # def signal_model_changed(self, tracked_model_changed): # flag to keep checking if Motive .tak changed
-    #     self.indicate_model_changed = tracked_model_changed
-
-    # def signal_motive_edit(self, edit_mode): # flag for live/edit mode in Motive
-    #     self.indicate_motive_edit = edit_mode
-
-    def connect_button_clicked(self, dict, context):
+    def connect_button_clicked(self, options, context):
         if self.streaming_client is not None:
-            self.streaming_client.set_client_address(dict["clientAddress"])
-            self.streaming_client.set_server_address(dict["serverAddress"])
-            self.streaming_client.set_use_multicast(dict["use_multicast"])
+            self.streaming_client.set_client_address(options["clientAddress"])
+            self.streaming_client.set_server_address(options["serverAddress"])
+            self.streaming_client.set_use_multicast(options["use_multicast"])
 
             # return an error message when the sockets didn't open
             # or when Motive didn't answer the connect request.
@@ -144,14 +138,14 @@ class ConnectionSetup:
             if not self.is_running:
                 return (
                     "Couldn't open a connection on Client IP "
-                    + dict["clientAddress"]
+                    + options["clientAddress"]
                     + ". Check that it's this computer's IP address."
                 )
             if not self.wait_for_server():
                 self.streaming_client.shutdown()
                 return (
                     "Motive didn't respond at Server IP "
-                    + dict["serverAddress"]
+                    + options["serverAddress"]
                     + ". Check that Motive is running and streaming."
                 )
 
@@ -166,13 +160,12 @@ class ConnectionSetup:
                     "SetProperty,,Trained Markerset Markers,false",
                     "SetProperty,,Trained Markerset Bones,false",
                     "SetProperty,,Devices,false",
-                    # "SetProperty,,Skeleton Coordinates,Global",
                     "SetProperty,,Skeleton Coordinates,Local",
                     "SetProperty,,Bone Naming Convention," + str(self.bone_convention),
                     "SetProperty,,Up Axis,Y-Axis",
                 ]
                 for sz_command in sz_commands:
-                    return_code = self.streaming_client.send_command(sz_command)
+                    self.streaming_client.send_command(sz_command)
 
             # Update connection state
             context.window_manager.connection_status = True
@@ -245,7 +238,7 @@ class ConnectionSetup:
         else:
             rb_objects.pop(m_id, None)
 
-    def get_desc_dict(self, context):
+    def get_desc_dict(self):
         '''Array of all rigid bodies in the .tak file.
         Keep the rigid body assignments when Motive's asset list changes.
         Assignments are keyed by Motive ID, so an asset deleted in Motive
@@ -253,11 +246,11 @@ class ConnectionSetup:
         comes back with the same ID.'''
         self.assets_motive = self.streaming_client.desc_dict
 
-    def request_data_descriptions(self, s_client, context):
+    def request_data_descriptions(self):
         """Requests fresh data descriptions of the scene from Motive.
         Motive's reply arrives later on the NatNet command thread,
         which stores it in the client's desc_dict."""
-        s_client.send_modeldef_command()
+        self.streaming_client.send_modeldef_command()
 
     def request_frame_rate(self):
         """Asks Motive for its frame rate. Motive answers with a 4-byte float.
@@ -300,22 +293,8 @@ class ConnectionSetup:
                 resampled.append(q_val[:3] + (scene_frame,) + q_val[4:])
         return resampled
 
-    def add_ls(self, ls1, ls2):
-        added = list()
-        for item1, item2 in zip(ls1, ls2):
-            item = item1 + item2
-            added.append(item)
-        return added
-
-    def subtract_ls(self, ls1, ls2):
-        subtracted = list()
-        for item1, item2 in zip(ls1, ls2):
-            item = item1 - item2
-            subtracted.append(item)
-        return subtracted
-
     def quat_loc_yup_zup(self, pos):
-        # Motive's [X, Y, Z] -> Blender [X, -Z, Y]
+        """Translates Motive's [X, Y, Z] to Blender [X, -Z, Y]"""
         pos_copy = [0] * 3
         pos_copy[0] = pos[0]
         pos_copy[1] = -pos[2]
@@ -323,46 +302,10 @@ class ConnectionSetup:
         return pos_copy
 
     def quat_rot_yup_zup(self, ori):
-        # Motive's quat p -> Blender's quat p' = qpq^(-1)
+        """Translates Motive's quat p to Blender's quat p' = qpq^(-1)"""
         ori_quat = mathutils.Quaternion((ori[3], ori[0], ori[1], ori[2]))
         convert3 = mathutils.Matrix(((1, 0, 0), (0, 0, -1), (0, 1, 0)))
         return (convert3 @ ori_quat.to_matrix() @ convert3.inverted()).to_quaternion()
-
-    def sca_first_last(self, ori):
-        ori = list(ori)  # comment out later
-        ori.append(ori.pop(0))
-        return ori
-
-    def sign(self, num):
-        return int(num / abs(num)) if num != 0 else 0
-
-    def quat_to_euler(self, ori):
-        ori = mathutils.Quaternion(ori)
-        ori = ori.to_matrix()
-        eul = ori.to_euler("ZYX")
-        return eul
-
-    # def quat_modification(self, q): # only resolves lower body
-    #     q_new = [0, 0, 0, 0]
-    #     q_new[0] = -q[2]
-    #     q_new[1] = q[3]
-    #     q_new[2] = q[1]
-    #     q_new[3] = q[0]
-    #     return q_new
-
-    def transform(self, rot_transform, rot):
-        return rot_transform @ rot
-
-    def transform_back(self, rot_transform, rot):
-        return rot_transform.inverted() @ rot
-
-    def armature_rb_transform(self, obj):
-        mat_obj = obj.matrix_local.decompose()[1].to_matrix().to_4x4()
-        mat_default = mathutils.Matrix(
-            ((-1, 0, 0, 0), (0, 0, -1, 0), (0, -1, 0, 0), (0, 0, 0, 1))
-        )  # Blender to Motive?
-        rot_transform = (mat_default.inverted() @ mat_obj).to_quaternion()
-        return rot_transform
 
     def receive_data_frame(self, data_dict):
         # when the models changed flag changes, request new asset descriptions.
@@ -458,12 +401,9 @@ class ConnectionSetup:
                                 bpy.context.window_manager.record1_status = False
                                 if self.live_record == False:
                                     self.frame_start = q_val[3]
-                                    print("frame start: ", self.frame_start)
                                 self.live_record = True
                                 current_frame = q_val[3] - self.frame_start
-                                print("current_frame: ", current_frame)
-                                # q_val[5] -> assetType, q_val[0] -> rbID
-
+                                # q_val[4] -> assetType, q_val[0] -> rbID
                                 if q_val[4] == "rigid_body":
                                     my_obj = self.rev_assets_blender[q_val[0]]["obj"]
                                     my_obj.location = q_val[1]
@@ -502,7 +442,6 @@ class ConnectionSetup:
                                     <= current_frame
                                     <= bpy.context.scene.frame_end
                                 ):
-                                    # my_obj = self.rev_assets_blender[self.assets_blender[q_val[0]]]['obj']
                                     if q_val[4] == "rigid_body":
                                         my_obj = self.rev_assets_blender[q_val[0]][
                                             "obj"
@@ -532,7 +471,6 @@ class ConnectionSetup:
 
                             # no recording
                             else:
-                                # my_obj = self.rev_assets_blender[self.assets_blender[q_val[0]]]['obj']
                                 if q_val[4] == "rigid_body":
                                     my_obj = self.rev_assets_blender[q_val[0]]["obj"]
                                     # leave recorded objects to the timeline
@@ -568,8 +506,6 @@ class ConnectionSetup:
 
                                 current_frame = q_val[3]
 
-                                # my_obj = self.rev_assets_blender[self.assets_blender[q_val[0]]]['obj']\
-                                #  # new_id
                                 if q_val[4] == "rigid_body":
                                     my_obj = self.rev_assets_blender[q_val[0]]["obj"]
                                     my_obj.location = q_val[1]
@@ -605,7 +541,6 @@ class ConnectionSetup:
                                 ):
                                     current_frame = q_val[3]
 
-                                    # my_obj = self.rev_assets_blender[self.assets_blender[q_val[0]]]['obj']
                                     if q_val[4] == "rigid_body":
                                         my_obj = self.rev_assets_blender[q_val[0]][
                                             "obj"
@@ -670,17 +605,11 @@ class ConnectionSetup:
         finally:
             self.l.release()
 
-    def stop_receive_rigid_body_frame(self, new_id, position, rotation, frame_number):
-        pass
-
-    def stop_receive_data_frame(self, data_dict):
-        pass
-
     def pause_button_clicked(
         self, context
     ):  # Stop the data stream, but don't update the stored info
         if self.streaming_client:
-            self.streaming_client.data_listener = self.stop_receive_data_frame
+            self.streaming_client.data_listener = None
             context.window_manager.start_status = False
 
     def stop_button_clicked(self, context):  # Stop connection
@@ -717,7 +646,6 @@ class ConnectOperator(Operator):
                 ipaddress.ip_address(optionsDict["clientAddress"])
             except ValueError:
                 self.report({"ERROR"}, "Client IP is not valid")
-                # conn.reset_to_initial()
                 return {"CANCELLED"}
 
             try:
@@ -734,8 +662,7 @@ class ConnectOperator(Operator):
                 conn.streaming_client = None
                 self.report({"ERROR"}, error)
                 return {"CANCELLED"}
-            conn.request_data_descriptions(conn.streaming_client, context)
-            print("connected")
+            conn.request_data_descriptions()
             from .app_handlers import object_handler
 
             object_handler(context.scene)
@@ -745,7 +672,7 @@ class ConnectOperator(Operator):
                 conn.streaming_client.shutdown()
             conn.streaming_client = None
             context.window_manager.connection_status = False
-            self.report({"ERROR"}, f"Check Toggle System Console")
+            self.report({"ERROR"}, "Check Toggle System Console")
             print("error: ", e)
             return {"CANCELLED"}
 
@@ -758,9 +685,7 @@ class RefreshAssetsOperator(Operator):
     bl_label = "Refresh Assets"
 
     def execute(self, context):
-        existing_conn = ConnectOperator.connection_setup
-        existing_conn.request_data_descriptions(existing_conn.streaming_client, context)
-
+        ConnectOperator.connection_setup.request_data_descriptions()
         return {"FINISHED"}
 
 
@@ -840,7 +765,6 @@ class StartEndFrameOperator(Operator):
     end_frame: bpy.props.IntProperty(name="End Frame", default=250)
 
     def execute(self, context):
-        initprop = context.scene.init_prop
         bpy.context.scene.frame_start = self.start_frame
         bpy.context.scene.frame_end = self.end_frame
         return {"FINISHED"}
@@ -917,8 +841,6 @@ class ResetOperator(Operator):
             existing_connection = ConnectOperator.connection_setup
             existing_connection.stop_button_clicked(context)
             existing_connection.reset_to_initial()
-
-        existing_connection = None
 
         reset_plugin_properties()
 

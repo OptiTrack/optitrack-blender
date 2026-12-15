@@ -23,11 +23,6 @@ class BoneData:
 
     child: Optional["BoneData"] = None
 
-    frame_pos: Optional[Vector] = None
-    frame_rot: Optional[Quaternion] = None
-
-    _blender_frame_rot: Optional[Quaternion] = None
-
     transform_matrix: Optional[Matrix] = None
 
     def __post_init__(self):
@@ -35,17 +30,6 @@ class BoneData:
             self.t_pose_head = Vector()
         if self.parent and self.parent.child is None:
             self.parent.child = self
-
-    def set_frame_pos(self, frame_pos: Vector):
-        self.frame_pos = frame_pos
-        self._blender_frame_pos = None
-
-    def set_frame_rot(self, frame_rot: Quaternion):
-        self.frame_rot = frame_rot
-        self._blender_frame_rot = None
-
-    def get_blender_frame_rot(self, frame_rot: Quaternion) -> Quaternion:
-        return self.to_blender_rot(frame_rot)
 
     def get_global_pos(self) -> Vector:
         global_pos = self.t_pose_head
@@ -62,9 +46,6 @@ class BoneData:
     def to_blender_rot(self, rot: Quaternion) -> Quaternion:
         convert3 = self.transform_matrix
         return (convert3 @ rot.to_matrix() @ convert3.inverted()).to_quaternion()
-
-    def to_motive_pos(self, pos: Vector) -> Vector:
-        return Vector((pos.x, pos.z, -pos.y))
 
     def set_transform_matrix(self, edit_bone: EditBone):
         self.transform_matrix = (
@@ -96,9 +77,6 @@ class SkeletonData:
             bones=bones,
         )
         return new_skelenton_data
-
-    def append_bone(self, bone: BoneData):
-        self.bones[bone.bone_id] = bone
 
     def get_bone_by_id(self, bone_id: int) -> BoneData:
         return self.bones[bone_id]
@@ -174,15 +152,12 @@ class SkeletonData:
 
                 edit_bone.use_local_location = True
                 edit_bone.use_inherit_rotation = True
-        except:
-            raise
-        else:
             return True
         finally:
             bpy.ops.object.mode_set(mode="OBJECT")
 
             if not is_create_armature:
-                # this ti for setting up transform_matrix
+                # this is for setting up transform_matrix
                 bpy.data.objects.remove(armature_object, do_unlink=True)
                 bpy.data.armatures.remove(armature, do_unlink=True)
 
@@ -227,7 +202,7 @@ class SkeletonData:
                     frame_rot = frames[bone.bone_name].quaternion_rotation
                     pose_bone.rotation_mode = "QUATERNION"
                     # keep the sign of the bone's previous rotation.
-                    rot = bone.get_blender_frame_rot(frame_rot=frame_rot)
+                    rot = bone.to_blender_rot(frame_rot)
                     if rot.dot(pose_bone.rotation_quaternion) < 0:
                         rot.negate()
                     pose_bone.rotation_quaternion = rot
@@ -245,7 +220,6 @@ class SkeletonData:
 
 class SkeletonRepository:
     skeletons: dict[int, SkeletonData] = {}
-    skeleton_name_to_id: dict[str, int] = {}  # skeleton_name, skeleton_id
 
     render_object_to_skeleton: dict[Object, Optional[SkeletonData]] = {}
 
@@ -256,7 +230,6 @@ class SkeletonRepository:
         if stored is not None and stored.bone_names() == skeleton.bone_names():
             return
         cls.skeletons[skeleton.skeleton_id] = skeleton
-        cls.skeleton_name_to_id[skeleton.skeleton_name] = skeleton.skeleton_id
 
     @classmethod
     def set_transform_matrix(cls) -> None:
@@ -277,14 +250,10 @@ class SkeletonRepository:
         return num_armatures
 
     @classmethod
-    def get_by_id(cls, skeleton_id) -> SkeletonData:
-        return cls.skeletons[skeleton_id]
-
-    @classmethod
     def update_render_object(cls, skeleton_id: str, object: Object):
         try:
             skeleton_id = int(skeleton_id)
-        except:
+        except ValueError:
             skeleton_id = -1
 
         cls.render_object_to_skeleton[object] = cls.skeletons.get(skeleton_id)
@@ -299,12 +268,12 @@ class SkeletonRepository:
     @classmethod
     def clear(cls):
         cls.skeletons = {}
-        cls.skeleton_name_to_id = {}
 
         for object in cls.render_object_to_skeleton:
             try:
                 object.obj_prop.skeletons = "None"
-            except:
+            except ReferenceError:
+                # only a deleted object's error is skipped
                 continue
 
         cls.render_object_to_skeleton = {}

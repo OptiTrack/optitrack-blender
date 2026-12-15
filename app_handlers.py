@@ -15,10 +15,7 @@ from .repository.skeleton import SkeletonRepository
 def object_handler(scene):
     if bpy.context.window_manager.connection_status == True:
         existing_conn = ConnectOperator.connection_setup
-        # print("inside handler: ", existing_conn.assets_motive)
-        # if bpy.context.window_manager.operators:
-        #     last_operator = bpy.context.window_manager.operators[-1].bl_idname
-        #     if last_operator == "OBJECT_OT_delete" or last_operator == "OUTLINER_OT_delete": # check if any object is deleted with the scene update
+        # finds deleted objects.
         deleted_ids = []
         for key in existing_conn.rev_assets_blender:
             if (
@@ -34,18 +31,14 @@ def object_handler(scene):
                 )
 
         if deleted_ids:
-            for (
-                id
-            ) in deleted_ids:
+            for id in deleted_ids:
                 # remove the deleted object from its rigid body
                 if id[1] != "None":
                     existing_conn.unassign_rigid_body(id[0], id[1])
                 del existing_conn.rev_assets_blender[id[0]]
-                print("Object deleted, ID: ", id)
 
-        for (
-            obj
-        ) in bpy.data.objects:  # update the dictionary every time the scene updates
+        # update the dictionary every time the scene updates
+        for obj in bpy.data.objects:
             uid = obj.id_data.session_uid  # session-wide identifier for the data block
             if obj.type == "MESH":
                 asset_type = "rigid_body"
@@ -53,8 +46,6 @@ def object_handler(scene):
                 asset_type = "skeleton"
             else:
                 asset_type = obj.type
-            # print("inside object_handler: ", existing_connection.assets_motive)
-            # print("asset: ", obj.name, " ", obj.type, " ", asset)
             if uid not in existing_conn.rev_assets_blender:
                 existing_conn.rev_assets_blender[uid] = {
                     "obj": obj,
@@ -119,7 +110,6 @@ def playback_handler(*args):
 
 @persistent
 def load_handler(dummy):  # every time a new file is loaded or created in Blender
-    print("handler loaded")
     if ConnectOperator.connection_setup is not None:
         existing_connection = ConnectOperator.connection_setup
         if existing_connection.streaming_client is not None:

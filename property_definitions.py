@@ -1,11 +1,5 @@
 import bpy
-from bpy.props import (
-    BoolProperty,
-    EnumProperty,
-    FloatProperty,
-    IntProperty,
-    StringProperty,
-)
+from bpy.props import BoolProperty, EnumProperty, StringProperty
 from bpy.types import PropertyGroup
 
 from .plugin_operators import ConnectOperator
@@ -45,11 +39,7 @@ def update_rb_list(self, context):
         m_id = int(m_id)
         # adds the object to the rigid body's animated objects
         existing_conn.assign_rigid_body(b_obj_id, m_id)
-        # existing_conn.rev_assets_blender[b_obj_id] = {'obj': current_obj, 'm_ID': m_id, \
-        #                                                      'asset_type': 'rigid_body'}
         existing_conn.rev_assets_blender[b_obj_id]["m_ID"] = m_id
-    # print("assets_blender: ", existing_conn.assets_blender)
-    # print("rev_assets_blender: ", existing_conn.rev_assets_blender)
 
 
 def get_skeleton_id_names(self, context):
@@ -70,32 +60,6 @@ def update_skeleton_list(self, context):
     m_id = self.skeletons
     current_obj = bpy.data.objects[self.obj_name]
     SkeletonRepository.update_render_object(skeleton_id=m_id, object=current_obj)
-
-
-def create_ble_ske_mapping(m_id, b_id, m_data_dict, b_obj):
-    ske_rb_map = {}
-    obj = b_obj
-
-    if obj.type == "ARMATURE":
-        armature = obj.data
-
-        ske_rb_map["m_to_b"] = {}
-        ske_rb_map["b_to_m"] = {}
-        ske_rb_map["b_to_m_pos"] = {}  # added
-
-        for bone in armature.bones:
-            if bone.name in m_data_dict["ske_desc"][m_id]["rb_name"]:
-                m_rb_id = m_data_dict["ske_desc"][m_id]["rb_name"][bone.name]["id"]
-                m_rb_pos = m_data_dict["ske_desc"][m_id]["rb_name"][bone.name]["pos"]
-                ske_rb_map["m_to_b"][m_rb_id] = bone.name
-                ske_rb_map["b_to_m"][bone.name] = m_rb_id
-                ske_rb_map["b_to_m_pos"][bone.name] = m_rb_pos  # added
-            else:
-                print(bone.name, " not in Motive Skeleton.")
-
-        # print("m_to_b", ske_rb_map['m_to_b'])
-        # print("b_to_m", ske_rb_map['b_to_m'])
-    return ske_rb_map
 
 
 class CustomObjectProperties(PropertyGroup):

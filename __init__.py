@@ -10,36 +10,19 @@ bl_info = {
     "category": "OptiTrack",
 }
 
-# Import libraries
-if "bpy" not in locals():
-    import bpy  # Blender Python Module
+import bpy  # Blender Python Module
 
 
 # Register and unregister classes
 def register():
     from . import (
-        Modified_NatNetClient,
         app_handlers,
         icon_viewer,
         plugin_operators,
         plugin_panels,
         plugin_skeletons,
         property_definitions,
-        repository,
     )
-
-    if "bpy" not in locals():
-        pass
-    else:
-        import importlib
-
-        importlib.reload(plugin_panels)
-        importlib.reload(plugin_operators)
-        importlib.reload(plugin_skeletons)
-        importlib.reload(Modified_NatNetClient)
-        importlib.reload(property_definitions)
-        importlib.reload(app_handlers)
-        importlib.reload(icon_viewer)
 
     global classes
     classes = [
@@ -49,7 +32,6 @@ def register():
         plugin_panels.InitialSettings,
         plugin_panels.AssignObjects,
         plugin_panels.AllocatedObjects,
-        plugin_panels.AllocatedArmatureBones,
         plugin_panels.Connection,
         plugin_panels.Recorder,
         plugin_operators.ResetOperator,
@@ -100,11 +82,9 @@ def register():
     bpy.app.handlers.undo_post.append(app_handlers.undo_handler)
     bpy.app.handlers.redo_post.append(app_handlers.undo_handler)
 
-    repository.register()
-
 
 def unregister():
-    from . import app_handlers, icon_viewer, plugin_operators, repository
+    from . import app_handlers, icon_viewer, plugin_operators
 
     # stop NatNet threads, unregister the tick timer,
     # and reset the plugin's properties when the plugin is disabled.
@@ -145,8 +125,6 @@ def unregister():
     for handlers in (bpy.app.handlers.undo_post, bpy.app.handlers.redo_post):
         if app_handlers.undo_handler in handlers:
             handlers.remove(app_handlers.undo_handler)
-
-    repository.unregister()
 
 
 if __name__ == "__main__":

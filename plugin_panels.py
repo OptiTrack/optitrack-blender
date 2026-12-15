@@ -1,6 +1,5 @@
 import bpy
 
-# from .plugin_skeletons import skeletonDict
 from bpy.types import Panel
 
 from . import plugin_operators
@@ -59,8 +58,6 @@ class Connection(Panel):
 
     def draw(self, context):
         layout = self.layout
-        Scene = context.scene
-        initprop = Scene.init_prop
 
         row = layout.row(align=True)
         if context.window_manager.connection_status:
@@ -237,13 +234,9 @@ class AssignObjects(Panel):
         layout.use_property_split = True
 
         existing_conn = plugin_operators.ConnectOperator.connection_setup
-        # bad_obj_types = ['CAMERA', 'LIGHT']
         if existing_conn.streaming_client:
-            # existing_conn.get_rigid_body_dict(context)
-            existing_conn.get_desc_dict(context)
-            # for obj in bpy.data.objects:
-            # if obj.type not in bad_obj_types:
-            if bpy.context.active_object.select_get():  # ==
+            existing_conn.get_desc_dict()
+            if bpy.context.active_object.select_get():
                 obj = bpy.context.active_object
                 objprop = obj.obj_prop
                 row = layout.row(align=True)
@@ -319,49 +312,6 @@ class AllocatedObjects(Panel):
             )
 
 
-class AllocatedArmatureBones(Panel):
-    bl_idname = "OBJECT_PT_allocated_arm_bones"
-    bl_label = "Motive: Skeleton Bones"
-    bl_space_type = "PROPERTIES"
-    bl_region_type = "WINDOW"
-    bl_context = "object"
-    bl_parent_id = "OBJECT_PT_allocated_objects"
-    bl_options = {"DEFAULT_CLOSED"}
-
-    @classmethod
-    def poll(
-        cls, context
-    ):  # sub panel created only if there are assigned skeleton bones to show
-        if (
-            "skeleton"
-            in plugin_operators.ConnectOperator.connection_setup.assets_blender
-        ):
-            if plugin_operators.ConnectOperator.connection_setup.assets_blender[
-                "skeleton"
-            ]:
-                return True
-        # return bool(plugin_operators.ConnectOperator.connection_setup.assets_blender['skeleton'])
-
-    def draw(self, context):
-        existing_conn = plugin_operators.ConnectOperator.connection_setup
-        layout = self.layout
-        for key, val in existing_conn.assets_blender[
-            "skeleton"
-        ].items():  # assetType: m_ID: b_ID
-            row = layout.row(align=True)
-            row.alert = True
-            row.label(text=existing_conn.assets_motive["ske_desc"][key]["name"] + ": ")
-            for k, v in val["ske_rb_map"]["b_to_m"].items():  # m_ID: b_ID
-                row = layout.row(align=True)
-                row.label(
-                    text=k
-                    + " : "
-                    + str(v)
-                    + " : "
-                    + existing_conn.assets_motive["ske_desc"][key]["rb_id"][v]["name"]
-                )
-
-
 class Info(Panel):
     bl_idname = "VIEW3D_PT_info"
     bl_label = "Info"
@@ -379,6 +329,8 @@ class Info(Panel):
             text="OptiTrack Documentation", icon_value=IconsLoader.get_icon("Info")
         )
         row = layout.row(align=True)
-        
-        row.operator("wm.url_open", text = "Website").url = "https://optitrack.com"
-        row.operator("wm.url_open", text = "Documentation").url = "https://docs.optitrack.com/plugins/optitrack-blender-plugin/optitrack-blender-plugin"
+        row.operator("wm.url_open", text="Website").url = "https://optitrack.com"
+        row.operator("wm.url_open", text="Documentation").url = (
+            "https://docs.optitrack.com/plugins/optitrack-blender-plugin/"
+            "optitrack-blender-plugin"
+        )

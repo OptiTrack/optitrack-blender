@@ -1,6 +1,5 @@
 import re
 from enum import IntEnum
-from typing import Protocol
 
 import bpy
 from bpy.types import (
@@ -46,51 +45,13 @@ class FCurveIndexEnum(IntEnum):
         return value
 
 
-class ActionRepositoryProtocol(Protocol):
-    take_idx: int
+class ActionRepository:
+    take_idx: int = 1
 
     fcurves: dict[Object, dict[PoseBone, dict[FCurveIndexEnum, FCurve]]] = {}
     # a rigid body object's location and rotation F-curves
     object_fcurves: dict[Object, list[FCurve]] = {}
 
-    @classmethod
-    def get_action_name(cls) -> str:
-        raise NotImplementedError()
-
-    @classmethod
-    def set_take_idx(cls) -> bool:
-        raise NotImplementedError()
-
-    @classmethod
-    def cache_fcurves(cls, objects: list[Object]):
-        raise NotImplementedError()
-
-    @classmethod
-    def assign_action(cls, object: Object):
-        raise NotImplementedError()
-
-    @classmethod
-    def get_fcurves(cls, object: Object) -> ActionFCurves:
-        raise NotImplementedError()
-
-    @classmethod
-    def keyframe_insert(
-        cls,
-        object: Object,
-        frame_num: int,
-    ):
-        raise NotImplementedError()
-
-    @classmethod
-    def object_keyframe_insert(cls, object: Object, frame_num: int):
-        raise NotImplementedError()
-
-    @classmethod
-    def update_fcurves(cls):
-        raise NotImplementedError()
-
-
-class ActionRepositoryBase(ActionRepositoryProtocol):
     @classmethod
     def get_action_name(cls) -> str:
         return f"Take{cls.take_idx}"
@@ -203,7 +164,7 @@ class ActionRepositoryBase(ActionRepositoryProtocol):
                     frame=frame_num,
                     value=value,
                     options={"FAST"},
-                ),
+                )
 
     @classmethod
     def object_keyframe_insert(cls, object: Object, frame_num: int):
@@ -237,12 +198,6 @@ class ActionRepositoryBase(ActionRepositoryProtocol):
         for fcurves in cls.object_fcurves.values():
             for fcurve in fcurves:
                 fcurve.update()
-
-
-class ActionRepositoryWithSlot(ActionRepositoryBase):
-    take_idx: int = 1
-
-    fcurves: dict[Object, dict[PoseBone, dict[FCurveIndexEnum, FCurve]]] = {}
 
     @classmethod
     def get_fcurves(cls, object: Object) -> ActionFCurves:
@@ -290,35 +245,3 @@ class ActionRepositoryWithSlot(ActionRepositoryBase):
                 )
 
             object.animation_data.action_slot = action_slot
-
-
-class ActionRepositoryWithoutSlot(ActionRepositoryBase):
-    take_idx: int = 1
-
-    fcurves: dict[Object, dict[PoseBone, dict[FCurveIndexEnum, FCurve]]] = {}
-
-    @classmethod
-    def get_fcurves(cls, object: Object) -> ActionFCurves:
-        return object.animation_data.action.fcurves
-
-    @classmethod
-    def assign_action(cls, object: Object):
-        action_name = f"{object.name}.{ActionRepository.get_action_name()}"
-        if not object.animation_data:
-            object.animation_data_create()
-        if (
-            not object.animation_data.action
-            or object.animation_data.action.name != action_name
-        ):
-            action = bpy.data.actions.get(action_name)
-            if action is None:
-                action = bpy.data.actions.new(action_name)
-                action.use_fake_user = True
-            object.animation_data.action = action
-
-
-if bpy.app.version >= (4, 4, 0):
-    # ActionSlot is available after blender v4.4.0
-    ActionRepository: ActionRepositoryProtocol = ActionRepositoryWithSlot
-else:
-    ActionRepository: ActionRepositoryProtocol = ActionRepositoryWithoutSlot
