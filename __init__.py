@@ -1,4 +1,3 @@
-# CLAUDE SESS 2026-12-15: imports at the top of the module (flake8 E402)
 import bpy  # Blender Python Module
 
 # Edit -> Preferences -> Add-ons
