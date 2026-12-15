@@ -1,8 +1,13 @@
 import bpy
 from bpy.app.handlers import persistent
 
-from .plugin_operators import ConnectOperator, reset_plugin_properties
+from .plugin_operators import (
+    ConnectOperator,
+    redraw_sidebar,
+    reset_plugin_properties,
+)
 from .property_definitions import CustomObjectProperties
+from .repository.action import ActionRepository
 from .repository.skeleton import SkeletonRepository
 
 
@@ -71,6 +76,45 @@ def object_handler(scene):
                 and obj not in SkeletonRepository.render_object_to_skeleton
             ):
                 SkeletonRepository.update_render_object(obj.obj_prop.skeletons, obj)
+
+
+@persistent
+def frame_handler(scene):
+    """Holds live view for recorded objects when the user moves the timeline
+    so the stream and the recording don't fight"""
+    if bpy.context.window_manager.connection_status:
+        ConnectOperator.connection_setup.hold_recorded_objects()
+
+
+@persistent
+def undo_handler(scene, *args):
+    """Rebuilds the links from the dropdowns
+    so assigned objects keep following Motive."""
+    if not bpy.context.window_manager.connection_status:
+        return
+    conn = ConnectOperator.connection_setup
+    conn.rev_assets_blender = {}
+    SkeletonRepository.render_object_to_skeleton = {}
+    # records every object again and binds armatures to their skeletons
+    object_handler(scene)
+    rb_objects = {}
+    for obj in bpy.data.objects:
+        m_id = obj.obj_prop.rigid_bodies
+        if m_id.isdigit():
+            m_id = int(m_id)
+            rb_objects[m_id] = rb_objects.get(m_id, frozenset()) | {obj.session_uid}
+            conn.rev_assets_blender[obj.session_uid]["m_ID"] = m_id
+    conn.assets_blender["rigid_body"] = rb_objects
+    # a recording keys into F-curves of the replaced objects, so cache them again
+    wm = bpy.context.window_manager
+    if wm.record1_status or wm.record2_status:
+        ActionRepository.cache_fcurves(SkeletonRepository.get_render_skeletons())
+
+
+@persistent
+def playback_handler(*args):
+    """Update the Motive panels when playback starts or stops"""
+    redraw_sidebar()
 
 
 @persistent

@@ -10,7 +10,7 @@ import mathutils
 from bpy.types import Operator
 
 from .Modified_NatNetClient import NatNetClient
-from .repository.action import ActionRepository
+from .repository.action import ActionRepository, has_recording
 from .repository.skeleton import SkeletonRepository
 
 
@@ -26,6 +26,43 @@ def reset_plugin_properties():
     for obj in bpy.data.objects:
         obj.obj_prop.property_unset("rigid_bodies")
         obj.obj_prop.property_unset("skeletons")
+
+
+def timeline_playing():
+    """True when the timeline is playing in any window."""
+    return any(
+        window.screen.is_animation_playing
+        for window in bpy.context.window_manager.windows
+    )
+
+
+def stop_playback():
+    """Stops timeline playback, leaving the playhead where it is."""
+    for window in bpy.context.window_manager.windows:
+        if window.screen.is_animation_playing:
+            with bpy.context.temp_override(window=window, screen=window.screen):
+                bpy.ops.screen.animation_cancel(restore_frame=False)
+            return True
+    return False
+
+
+def redraw_sidebar():
+    """Redraws the 3D Viewports, including the Motive sidebar panels."""
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            if area.type == "VIEW_3D":
+                area.tag_redraw()
+
+
+def show_message(text):
+    """Shows a short popup message, for code that runs outside an operator."""
+    window = bpy.context.window_manager.windows[0]
+
+    def draw(menu, context):
+        menu.layout.label(text=text)
+
+    with bpy.context.temp_override(window=window, screen=window.screen):
+        bpy.context.window_manager.popup_menu(draw, title="Motive", icon="INFO")
 
 
 TICK_INTERVAL_SECONDS = 1 / 120 # 120 Hz
@@ -56,6 +93,8 @@ class ConnectionSetup:
         self.resample_ratio = None
         # the last rotation received for each rigid body, mapped by Motive ID
         self.last_rb_rot = {}
+        # true once the timeline moves while receiving. holds playback
+        self.hold_recorded = False
 
         FRAME_PER_SEC = 30
         self.SEC_PER_FRAME = 1 / FRAME_PER_SEC
@@ -76,6 +115,7 @@ class ConnectionSetup:
         self.bone_convention = "FBX"
         self.resample_ratio = None
         self.last_rb_rot = {}
+        self.hold_recorded = False
 
         FRAME_PER_SEC = 30
         self.SEC_PER_FRAME = 1 / FRAME_PER_SEC
@@ -152,6 +192,8 @@ class ConnectionSetup:
 
             # Update start state
             context.window_manager.start_status = True
+            # takes recorded objects back to live
+            self.hold_recorded = False
 
             # start the tick that applies frames.
             # persistent so a file load doesn't remove it,
@@ -163,6 +205,20 @@ class ConnectionSetup:
                     first_interval=TICK_INTERVAL_SECONDS,
                     persistent=True,
                 )
+
+    def hold_recorded_objects(self):
+        """Holds live view for recorded objects once the user moves the
+        timeline while receiving to swap live data and recording animations."""
+        wm = bpy.context.window_manager
+        # the plugin moves the timeline itself while recording
+        if not wm.start_status or wm.record1_status or wm.record2_status:
+            return
+        rb_ids = set().union(*self.assets_blender.get("rigid_body", {}).values())
+        assigned = [self.rev_assets_blender[b_id]["obj"] for b_id in rb_ids]
+        assigned += SkeletonRepository.get_render_skeletons()
+        if not self.hold_recorded and any(has_recording(obj) for obj in assigned):
+            self.hold_recorded = True
+            redraw_sidebar()
 
     def wait_for_server(self):
         """Wait for Motive's answer to a connect request."""
@@ -363,6 +419,9 @@ class ConnectionSetup:
             self.tick_timer = None
             return None
         if wm.record1_status or wm.record2_status:
+            if timeline_playing():
+                stop_playback()
+                show_message("Playback is paused while recording.")
             # process frames in order, limiting work to budget
             budget_end = time() + FRAME_BUDGET_SECONDS
             while not self.q.empty() and time() < budget_end:
@@ -476,6 +535,10 @@ class ConnectionSetup:
                                 # my_obj = self.rev_assets_blender[self.assets_blender[q_val[0]]]['obj']
                                 if q_val[4] == "rigid_body":
                                     my_obj = self.rev_assets_blender[q_val[0]]["obj"]
+                                    # leave recorded objects to the timeline
+                                    # while live view is being held
+                                    if self.hold_recorded and has_recording(my_obj):
+                                        continue
                                     my_obj.location = q_val[1]
                                     my_obj.rotation_mode = "QUATERNION"
                                     my_obj.rotation_quaternion = q_val[2]
@@ -491,6 +554,8 @@ class ConnectionSetup:
                                     SkeletonRepository.render_skeletons_and_insert_keyframe(
                                         target_skeleton_data=skeleton_data,
                                         frame_data=frame_data,
+                                        # skip recorded armatures while live view is held
+                                        skip_recorded=self.hold_recorded,
                                     )
 
                         # edit mode
@@ -572,6 +637,10 @@ class ConnectionSetup:
                             else:
                                 if q_val[4] == "rigid_body":
                                     my_obj = self.rev_assets_blender[q_val[0]]["obj"]
+                                    # leave recorded objects to the timeline
+                                    # while live view is held
+                                    if self.hold_recorded and has_recording(my_obj):
+                                        continue
                                     my_obj.location = q_val[1]
                                     my_obj.rotation_mode = "QUATERNION"
                                     my_obj.rotation_quaternion = q_val[2]
@@ -587,6 +656,7 @@ class ConnectionSetup:
                                     SkeletonRepository.render_skeletons_and_insert_keyframe(
                                         target_skeleton_data=skeleton_data,
                                         frame_data=frame_data,
+                                        skip_recorded=self.hold_recorded,
                                     )
                     except KeyError:
                         # if object id updated in middle of the running .tak
@@ -700,6 +770,8 @@ class StartOperator(Operator):
     bl_label = "Start Receiver"
 
     def execute(self, context):
+        # Start Receiver takes over from timeline playback
+        stop_playback()
         ConnectOperator.connection_setup.start_button_clicked(context)
         SkeletonRepository.set_transform_matrix()
         return {"FINISHED"}
@@ -727,6 +799,10 @@ class StartRecordOperator(Operator):
     bl_label = "Start Record"
 
     def execute(self, context):
+        if stop_playback():
+            self.report({"INFO"}, "Stopped playback to record.")
+        # recorded objects follow live again after this recording
+        ConnectOperator.connection_setup.hold_recorded = False
         ActionRepository.cache_fcurves(SkeletonRepository.get_render_skeletons())
         if ConnectOperator.connection_setup is not None:
             # set up Resample to Scene Frame Rate
@@ -779,6 +855,10 @@ class StartFrameRecordOperator(Operator):
     bl_label = "Start Record"
 
     def execute(self, context):
+        if stop_playback():
+            self.report({"INFO"}, "Stopped playback to record.")
+        # recorded objects follow live again after this recording
+        ConnectOperator.connection_setup.hold_recorded = False
         ActionRepository.cache_fcurves(SkeletonRepository.get_render_skeletons())
         if ConnectOperator.connection_setup is not None:
             # set up Resample to Scene Frame Rate

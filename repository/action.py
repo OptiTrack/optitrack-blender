@@ -16,6 +16,18 @@ else:
     from bpy.types import ActionFCurves
 
 
+def has_recording(object: Object) -> bool:
+    """True when the object has an action, so the timeline animates it."""
+    try:
+        return (
+            object.animation_data is not None
+            and object.animation_data.action is not None
+        )
+    except ReferenceError:
+        # the object was deleted
+        return False
+
+
 class FCurveIndexEnum(IntEnum):
     QUATERNION_ROTATION_W = 0
     QUATERNION_ROTATION_X = 1

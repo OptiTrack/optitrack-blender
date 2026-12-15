@@ -94,6 +94,11 @@ def register():
     )
     bpy.app.handlers.depsgraph_update_post.append(app_handlers.object_handler)
     bpy.app.handlers.load_post.append(app_handlers.load_handler)
+    bpy.app.handlers.frame_change_post.append(app_handlers.frame_handler)
+    bpy.app.handlers.animation_playback_pre.append(app_handlers.playback_handler)
+    bpy.app.handlers.animation_playback_post.append(app_handlers.playback_handler)
+    bpy.app.handlers.undo_post.append(app_handlers.undo_handler)
+    bpy.app.handlers.redo_post.append(app_handlers.undo_handler)
 
     repository.register()
 
@@ -129,6 +134,17 @@ def unregister():
         bpy.app.handlers.depsgraph_update_post.remove(app_handlers.object_handler)
 
     bpy.app.handlers.load_post.remove(app_handlers.load_handler)
+    if app_handlers.frame_handler in bpy.app.handlers.frame_change_post:
+        bpy.app.handlers.frame_change_post.remove(app_handlers.frame_handler)
+    for handlers in (
+        bpy.app.handlers.animation_playback_pre,
+        bpy.app.handlers.animation_playback_post,
+    ):
+        if app_handlers.playback_handler in handlers:
+            handlers.remove(app_handlers.playback_handler)
+    for handlers in (bpy.app.handlers.undo_post, bpy.app.handlers.redo_post):
+        if app_handlers.undo_handler in handlers:
+            handlers.remove(app_handlers.undo_handler)
 
     repository.unregister()
 

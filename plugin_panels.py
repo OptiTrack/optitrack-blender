@@ -112,7 +112,8 @@ class Connection(Panel):
             )
 
             row = layout.row(align=True)
-            if context.window_manager.start_status:
+            receiving = context.window_manager.start_status
+            if receiving and not ConnectOperator.connection_setup.hold_recorded:
                 row.label(
                     text="Receiving", icon_value=IconsLoader.get_icon("Checkmark")
                 )
@@ -127,6 +128,11 @@ class Connection(Panel):
                     text=plugin_operators.StartOperator.bl_label,
                     icon_value=IconsLoader.get_icon("Awaiting"),
                 )
+                # explain the pause only while playback is what's blocking it
+                if receiving and plugin_operators.timeline_playing():
+                    box = layout.box()
+                    box.label(text="Playing back the recording.", icon="INFO")
+                    box.label(text="Start Receiver stops playback.")
 
         else:
             layout.operator(

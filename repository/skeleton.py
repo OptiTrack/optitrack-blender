@@ -5,7 +5,7 @@ import bpy
 from bpy.types import EditBone, Object
 from mathutils import Matrix, Quaternion, Vector
 
-from .action import ActionRepository
+from .action import ActionRepository, has_recording
 
 
 @dataclass
@@ -315,8 +315,12 @@ class SkeletonRepository:
         target_skeleton_data: SkeletonData,
         frame_data: dict[str, FrameData],
         keyframe_num: Optional[int] = None,
+        skip_recorded: bool = False,
     ):
         for object, skeleton_data in cls.render_object_to_skeleton.items():
+            # leave recorded armatures to the timeline while live view is held
+            if skip_recorded and has_recording(object):
+                continue
             if skeleton_data is target_skeleton_data:
                 skeleton_data.render_skeleton_and_insert_keyframe(
                     object=object,
