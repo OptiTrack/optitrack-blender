@@ -9,18 +9,23 @@ from .repository.skeleton import SkeletonRepository
 # each dropdown item gets a fixed number.
 # an object assigned to a deleted asset shows a blank dropdown
 # until the asset comes back.
-def get_rb_id_names(self, context):
+def get_asset_enum_items(desc_key):
+    """Dropdown items for one kind of Motive asset, "rb_desc" or "ske_desc"."""
     enum_items = [("None", "None", "None", 0)]
 
     existing_connection = ConnectOperator.connection_setup
     if existing_connection.assets_motive:
-        rb_dict = existing_connection.assets_motive["rb_desc"]
-        for id, name in rb_dict.items():
+        asset_dict = existing_connection.assets_motive[desc_key]
+        for id, name in asset_dict.items():
             word = str(id) + ": " + name["name"]
             # (identifier, name, description, number)
             enum_items.append((str(id), word, word, id + 1))
 
     return enum_items
+
+
+def get_rb_id_names(self, context):
+    return get_asset_enum_items("rb_desc")
 
 
 def update_rb_list(self, context):
@@ -43,17 +48,7 @@ def update_rb_list(self, context):
 
 
 def get_skeleton_id_names(self, context):
-    enum_items = [("None", "None", "None", 0)]
-
-    existing_connection = ConnectOperator.connection_setup
-    if existing_connection.assets_motive:
-        ske_dict = existing_connection.assets_motive["ske_desc"]
-        for id, name in ske_dict.items():
-            word = str(id) + ": " + name["name"]
-            # (identifier, name, description, number)
-            enum_items.append((str(id), word, word, id + 1))
-
-    return enum_items
+    return get_asset_enum_items("ske_desc")
 
 
 def update_skeleton_list(self, context):

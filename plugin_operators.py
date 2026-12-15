@@ -1,6 +1,5 @@
 import ipaddress
 import struct
-import sys
 from queue import Queue
 from threading import Lock
 from time import sleep, time
@@ -74,6 +73,11 @@ SERVER_TIMEOUT_SECONDS = 3.0
 
 class ConnectionSetup:
     def __init__(self):
+        self.reset_to_initial()
+        # the registered tick() timer, or None when it isn't running
+        self.tick_timer = None
+
+    def reset_to_initial(self):
         self.streaming_client = None
         self.indicate_model_changed = None
         self.indicate_motive_edit = None
@@ -86,9 +90,6 @@ class ConnectionSetup:
         self.frame_start = 0
         self.live_record = False
         self.bone_convention = "FBX"
-        # the registered tick() timer, or None when it isn't running
-        self.tick_timer = None
-        # ratio of scene frames per Motive frame while recording with
         # Resample to Scene Frame Rate enabled, otherwise None
         self.resample_ratio = None
         # the last rotation received for each rigid body, mapped by Motive ID
@@ -100,84 +101,52 @@ class ConnectionSetup:
         self.SEC_PER_FRAME = 1 / FRAME_PER_SEC
         self.current_time = time()
 
-    def reset_to_initial(self):
-        self.streaming_client = None
-        self.indicate_model_changed = None
-        self.indicate_motive_edit = None
-        self.assets_motive = {}
-        self.assets_blender = {}
-        self.rev_assets_blender = {}
-        self.q = Queue()
-        self.l = Lock()
-        self.is_running = None
-        self.frame_start = 0
-        self.live_record = False
-        self.bone_convention = "FBX"
-        self.resample_ratio = None
-        self.last_rb_rot = {}
-        self.hold_recorded = False
-
-        FRAME_PER_SEC = 30
-        self.SEC_PER_FRAME = 1 / FRAME_PER_SEC
-        self.current_time = time()
-
     def connect_button_clicked(self, options, context):
-        if self.streaming_client is not None:
-            self.streaming_client.set_client_address(options["clientAddress"])
-            self.streaming_client.set_server_address(options["serverAddress"])
-            self.streaming_client.set_use_multicast(options["use_multicast"])
+        self.streaming_client.set_client_address(options["clientAddress"])
+        self.streaming_client.set_server_address(options["serverAddress"])
+        self.streaming_client.set_use_multicast(options["use_multicast"])
 
-            # return an error message when the sockets didn't open
-            # or when Motive didn't answer the connect request.
-            try:
-                self.is_running = self.streaming_client.run()
-            except OSError:
-                # A Client IP that isn't this computer's raises OSError
-                # while the multicast socket is set up.
-                self.is_running = False
-            if not self.is_running:
-                return (
-                    "Couldn't open a connection on Client IP "
-                    + options["clientAddress"]
-                    + ". Check that it's this computer's IP address."
-                )
-            if not self.wait_for_server():
-                self.streaming_client.shutdown()
-                return (
-                    "Motive didn't respond at Server IP "
-                    + options["serverAddress"]
-                    + ". Check that Motive is running and streaming."
-                )
+        # return an error message when the sockets didn't open
+        # or when Motive didn't answer the connect request.
+        try:
+            self.is_running = self.streaming_client.run()
+        except OSError:
+            # A Client IP that isn't this computer's raises OSError
+            # while the multicast socket is set up.
+            self.is_running = False
+        if not self.is_running:
+            return (
+                "Couldn't open a connection on Client IP "
+                + options["clientAddress"]
+                + ". Check that it's this computer's IP address."
+            )
+        if not self.wait_for_server():
+            self.streaming_client.shutdown()
+            return (
+                "Motive didn't respond at Server IP "
+                + options["serverAddress"]
+                + ". Check that Motive is running and streaming."
+            )
 
-            # send commands to Motive to change its settings
-            if self.is_running:
-                sz_commands = [
-                    "SetProperty,,Labeled Markers,false",
-                    "SetProperty,,Unlabeled Markers,false",
-                    "SetProperty,,Asset Markers,false",
-                    "SetProperty,,Rigid Bodies,true",
-                    "SetProperty,,Skeletons,true",
-                    "SetProperty,,Trained Markerset Markers,false",
-                    "SetProperty,,Trained Markerset Bones,false",
-                    "SetProperty,,Devices,false",
-                    "SetProperty,,Skeleton Coordinates,Local",
-                    "SetProperty,,Bone Naming Convention," + str(self.bone_convention),
-                    "SetProperty,,Up Axis,Y-Axis",
-                ]
-                for sz_command in sz_commands:
-                    self.streaming_client.send_command(sz_command)
+        # send commands to Motive to change its settings
+        sz_commands = [
+            "SetProperty,,Labeled Markers,false",
+            "SetProperty,,Unlabeled Markers,false",
+            "SetProperty,,Asset Markers,false",
+            "SetProperty,,Rigid Bodies,true",
+            "SetProperty,,Skeletons,true",
+            "SetProperty,,Trained Markerset Markers,false",
+            "SetProperty,,Trained Markerset Bones,false",
+            "SetProperty,,Devices,false",
+            "SetProperty,,Skeleton Coordinates,Local",
+            "SetProperty,,Bone Naming Convention," + str(self.bone_convention),
+            "SetProperty,,Up Axis,Y-Axis",
+        ]
+        for sz_command in sz_commands:
+            self.streaming_client.send_command(sz_command)
 
-            # Update connection state
-            context.window_manager.connection_status = True
-
-        else:
-            context.window_manager.connection_status = False
-            try:
-                sys.exit(1)
-            except SystemExit:
-                print("...")
-            finally:
-                print("exiting")
+        # Update connection state
+        context.window_manager.connection_status = True
 
     def start_button_clicked(self, context):
         if context.window_manager.connection_status:
@@ -398,7 +367,6 @@ class ConnectionSetup:
                         if self.indicate_motive_edit == False:
                             # no definitive keyframes
                             if bpy.context.window_manager.record2_status == True:
-                                bpy.context.window_manager.record1_status = False
                                 if self.live_record == False:
                                     self.frame_start = q_val[3]
                                 self.live_record = True
@@ -432,7 +400,6 @@ class ConnectionSetup:
 
                             # selective keyframes
                             elif bpy.context.window_manager.record1_status == True:
-                                bpy.context.window_manager.record2_status = False
                                 if self.live_record == False:
                                     self.frame_start = q_val[3]
                                 self.live_record = True
@@ -500,7 +467,6 @@ class ConnectionSetup:
                         else:
                             # no definitive keyframes
                             if bpy.context.window_manager.record2_status == True:
-                                bpy.context.window_manager.record1_status = False
                                 if bpy.context.scene.frame_end <= q_val[3]:
                                     bpy.context.scene.frame_end = q_val[3]
 
@@ -533,7 +499,6 @@ class ConnectionSetup:
 
                             # selective keyframes
                             elif bpy.context.window_manager.record1_status == True:
-                                bpy.context.window_manager.record2_status = False
                                 if (
                                     bpy.context.scene.frame_start
                                     <= q_val[3]
@@ -624,40 +589,40 @@ class ConnectOperator(Operator):
     bl_description = "Establish the connection"
     bl_label = "Start Connection"
 
-    connection_setup = None
-    if connection_setup is None:
-        connection_setup = ConnectionSetup()
+    connection_setup = ConnectionSetup()
+
+    @classmethod
+    def poll(cls, context):
+        return not context.window_manager.connection_status
 
     def execute(self, context):
         ActionRepository.set_take_idx()
         SkeletonRepository.clear()
 
         conn = self.connection_setup
-        # Initialize streaming client
-        if conn.streaming_client is None:
-            optionsDict = {
-                "clientAddress": bpy.context.scene.init_prop.client_address,
-                "serverAddress": bpy.context.scene.init_prop.server_address,
-                "use_multicast": True,
-            }
+        # the options are built on every connect
+        options = {
+            "clientAddress": context.scene.init_prop.client_address,
+            "serverAddress": context.scene.init_prop.server_address,
+            "use_multicast": True,
+        }
 
-            # check the ips
-            try:
-                ipaddress.ip_address(optionsDict["clientAddress"])
-            except ValueError:
-                self.report({"ERROR"}, "Client IP is not valid")
-                return {"CANCELLED"}
-
-            try:
-                ipaddress.ip_address(optionsDict["serverAddress"])
-            except ValueError:
-                self.report({"ERROR"}, "Server IP is not valid")
-                conn.reset_to_initial()
-                return {"CANCELLED"}
-
-            conn.streaming_client = NatNetClient()
+        # check the ips
         try:
-            error = conn.connect_button_clicked(optionsDict, context)
+            ipaddress.ip_address(options["clientAddress"])
+        except ValueError:
+            self.report({"ERROR"}, "Client IP is not valid")
+            return {"CANCELLED"}
+
+        try:
+            ipaddress.ip_address(options["serverAddress"])
+        except ValueError:
+            self.report({"ERROR"}, "Server IP is not valid")
+            return {"CANCELLED"}
+
+        conn.streaming_client = NatNetClient()
+        try:
+            error = conn.connect_button_clicked(options, context)
             if error is not None:
                 conn.streaming_client = None
                 self.report({"ERROR"}, error)
@@ -708,8 +673,7 @@ class PauseOperator(Operator):
     bl_label = "Pause"
 
     def execute(self, context):
-        if ConnectOperator.connection_setup is not None:
-            ConnectOperator.connection_setup.pause_button_clicked(context)
+        ConnectOperator.connection_setup.pause_button_clicked(context)
         return {"FINISHED"}
 
 
@@ -729,12 +693,11 @@ class StartRecordOperator(Operator):
         # recorded objects follow live again after this recording
         ConnectOperator.connection_setup.hold_recorded = False
         ActionRepository.cache_fcurves(SkeletonRepository.get_render_skeletons())
-        if ConnectOperator.connection_setup is not None:
-            # set up Resample to Scene Frame Rate
-            if not ConnectOperator.connection_setup.start_resampling(context):
-                self.report({"WARNING"}, RESAMPLE_FAILED_MESSAGE)
-            context.window_manager.record2_status = True
-            context.window_manager.record1_status = False
+        # set up Resample to Scene Frame Rate
+        if not ConnectOperator.connection_setup.start_resampling(context):
+            self.report({"WARNING"}, RESAMPLE_FAILED_MESSAGE)
+        context.window_manager.record2_status = True
+        context.window_manager.record1_status = False
         return {"FINISHED"}
 
 
@@ -748,9 +711,8 @@ class StopRecordOperator(Operator):
         conn = ConnectOperator.connection_setup
         for _ in range(conn.q.qsize()):
             conn.update_object_loc()
-        if ConnectOperator.connection_setup is not None:
-            context.window_manager.record2_status = False
-            ConnectOperator.connection_setup.live_record = False
+        context.window_manager.record2_status = False
+        conn.live_record = False
         # recalculate the handles of the keys
         ActionRepository.update_fcurves()
         return {"FINISHED"}
@@ -784,12 +746,11 @@ class StartFrameRecordOperator(Operator):
         # recorded objects follow live again after this recording
         ConnectOperator.connection_setup.hold_recorded = False
         ActionRepository.cache_fcurves(SkeletonRepository.get_render_skeletons())
-        if ConnectOperator.connection_setup is not None:
-            # set up Resample to Scene Frame Rate
-            if not ConnectOperator.connection_setup.start_resampling(context):
-                self.report({"WARNING"}, RESAMPLE_FAILED_MESSAGE)
-            context.window_manager.record1_status = True
-            context.window_manager.record2_status = False
+        # set up Resample to Scene Frame Rate
+        if not ConnectOperator.connection_setup.start_resampling(context):
+            self.report({"WARNING"}, RESAMPLE_FAILED_MESSAGE)
+        context.window_manager.record1_status = True
+        context.window_manager.record2_status = False
         return {"FINISHED"}
 
 
@@ -803,9 +764,8 @@ class StopFrameRecordOperator(Operator):
         conn = ConnectOperator.connection_setup
         for _ in range(conn.q.qsize()):
             conn.update_object_loc()
-        if ConnectOperator.connection_setup is not None:
-            context.window_manager.record1_status = False
-            ConnectOperator.connection_setup.live_record = False
+        context.window_manager.record1_status = False
+        conn.live_record = False
         # recalculate the handles of the keys
         ActionRepository.update_fcurves()
         return {"FINISHED"}
@@ -837,13 +797,9 @@ class ResetOperator(Operator):
     def execute(self, context):
         SkeletonRepository.clear()
 
-        if ConnectOperator.connection_setup is not None:
-            existing_connection = ConnectOperator.connection_setup
-            existing_connection.stop_button_clicked(context)
-            existing_connection.reset_to_initial()
+        existing_connection = ConnectOperator.connection_setup
+        existing_connection.stop_button_clicked(context)
+        existing_connection.reset_to_initial()
 
         reset_plugin_properties()
-
-        # Deselect all objects
-        bpy.ops.object.select_all(action="DESELECT")
         return {"FINISHED"}

@@ -6,36 +6,28 @@ from .plugin_operators import (
     redraw_sidebar,
     reset_plugin_properties,
 )
-from .property_definitions import CustomObjectProperties
 from .repository.action import ActionRepository
 from .repository.skeleton import SkeletonRepository
 
 
 @persistent
 def object_handler(scene):
-    if bpy.context.window_manager.connection_status == True:
+    if bpy.context.window_manager.connection_status:
         existing_conn = ConnectOperator.connection_setup
         # finds deleted objects.
         deleted_ids = []
-        for key in existing_conn.rev_assets_blender:
-            if (
-                str(existing_conn.rev_assets_blender[key]["obj"])
-                == "<bpy_struct, Object invalid>"
-            ):
-                deleted_ids.append(
-                    (
-                        key,
-                        existing_conn.rev_assets_blender[key]["m_ID"],
-                        existing_conn.rev_assets_blender[key]["asset_type"],
-                    )
-                )
+        for b_id, entry in existing_conn.rev_assets_blender.items():
+            try:
+                entry["obj"].name
+            except ReferenceError:
+                deleted_ids.append(b_id)
 
-        if deleted_ids:
-            for id in deleted_ids:
-                # remove the deleted object from its rigid body
-                if id[1] != "None":
-                    existing_conn.unassign_rigid_body(id[0], id[1])
-                del existing_conn.rev_assets_blender[id[0]]
+        for b_id in deleted_ids:
+            # remove the deleted object from its rigid body
+            m_id = existing_conn.rev_assets_blender[b_id]["m_ID"]
+            if m_id != "None":
+                existing_conn.unassign_rigid_body(b_id, m_id)
+            del existing_conn.rev_assets_blender[b_id]
 
         # update the dictionary every time the scene updates
         for obj in bpy.data.objects:
@@ -54,8 +46,6 @@ def object_handler(scene):
                 }
             else:
                 existing_conn.rev_assets_blender[uid]["obj"] = obj
-            if not hasattr(obj, "obj_prop"):
-                obj.obj_prop = bpy.props.PointerProperty(type=CustomObjectProperties)
             obj.obj_prop.obj_name = (
                 obj.name
             )  # assign object's name as one of the custom properties
@@ -110,12 +100,9 @@ def playback_handler(*args):
 
 @persistent
 def load_handler(dummy):  # every time a new file is loaded or created in Blender
-    if ConnectOperator.connection_setup is not None:
-        existing_connection = ConnectOperator.connection_setup
-        if existing_connection.streaming_client is not None:
-            existing_connection.streaming_client.shutdown()
-            existing_connection.reset_to_initial()
+    existing_connection = ConnectOperator.connection_setup
+    if existing_connection.streaming_client is not None:
+        existing_connection.streaming_client.shutdown()
+        existing_connection.reset_to_initial()
 
-            reset_plugin_properties()
-
-            bpy.ops.object.select_all(action="DESELECT")
+        reset_plugin_properties()
