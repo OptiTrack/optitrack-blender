@@ -12,18 +12,16 @@ from .repository.skeleton import SkeletonRepository
 
 @persistent
 def object_handler(scene):
+    """Handles changes to the Blender scene."""
     if bpy.context.window_manager.connection_status:
-        # remove deleted objects from the rigid bodies they followed
-        ConnectOperator.connection_setup.remove_deleted_objects()
+        conn = ConnectOperator.connection_setup
+        # remove deleted objects from the assets they followed
+        conn.remove_deleted_objects()
 
-        # Bind each armature object the first time it's seen
-        # to the skeleton in its dropdown
+        # links every object the first time it's seen
         for obj in bpy.data.objects:
-            if (
-                obj.type == "ARMATURE"
-                and obj not in SkeletonRepository.render_object_to_skeleton
-            ):
-                SkeletonRepository.update_render_object(obj.obj_prop.skeletons, obj)
+            if obj.session_uid not in conn.seen_objects:
+                conn.link_from_dropdowns(obj)
 
 
 @persistent
@@ -40,18 +38,7 @@ def undo_handler(scene, *args):
     so assigned objects keep following Motive."""
     if not bpy.context.window_manager.connection_status:
         return
-    conn = ConnectOperator.connection_setup
-    SkeletonRepository.render_object_to_skeleton = {}
-    # binds armatures to their skeletons
-    object_handler(scene)
-    rb_objects = {}
-    # rebuilds in-memory rigid body objects from the existing scene objects
-    for obj in bpy.data.objects:
-        m_id = obj.obj_prop.rigid_bodies
-        if m_id.isdigit():
-            m_id = int(m_id)
-            rb_objects[m_id] = rb_objects.get(m_id, frozenset()) | {obj}
-    conn.rigid_body_objects = rb_objects
+    ConnectOperator.connection_setup.sync_links()
     # a recording keys into F-curves of the replaced objects, so cache them again
     if bpy.context.window_manager.record_status:
         ActionRepository.cache_fcurves(SkeletonRepository.get_render_skeletons())

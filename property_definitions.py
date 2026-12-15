@@ -1,9 +1,11 @@
-import bpy
 from bpy.props import BoolProperty, EnumProperty, StringProperty
 from bpy.types import PropertyGroup
-
 from .plugin_operators import ConnectOperator
 from .repository.skeleton import SkeletonRepository
+
+
+# latest dropdown items for each kind of asset ("rb_desc", "ske_desc").
+_enum_items = {}
 
 
 # each dropdown item gets a fixed number.
@@ -21,6 +23,8 @@ def get_asset_enum_items(desc_key):
             # (identifier, name, description, number)
             enum_items.append((str(id), word, word, id + 1))
 
+    # keeps the list referenced until the next call
+    _enum_items[desc_key] = enum_items
     return enum_items
 
 

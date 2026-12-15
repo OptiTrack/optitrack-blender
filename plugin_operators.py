@@ -1,5 +1,6 @@
 import ipaddress
 import struct
+import traceback
 from queue import Queue
 from time import sleep, time
 
@@ -18,7 +19,7 @@ def reset_plugin_properties():
     wm = bpy.context.window_manager
     wm.connection_status = False
     wm.start_status = False
-    # flag for recording status, True when plugin is recording using any method
+    # true while recording
     wm.record_status = False
     # clears the dropdowns without running their update functions
     for obj in bpy.data.objects:
@@ -72,8 +73,8 @@ def show_message(text):
         bpy.context.window_manager.popup_menu(draw, title="Motive", icon="INFO")
 
 
-TICK_INTERVAL_SECONDS = 1 / 120 # 120 Hz
-FRAME_BUDGET_SECONDS = 0.008    # 8 ms
+TICK_INTERVAL_SECONDS = 1 / 120  # 120 Hz
+FRAME_BUDGET_SECONDS = 0.008  # 8 ms
 
 # how long Start Connection waits for Motive to answer.
 SERVER_TIMEOUT_SECONDS = 3.0
@@ -96,15 +97,19 @@ class ConnectionSetup:
         self.is_running = None
         self.frame_start = 0
         self.live_record = False
-        # true while recording with Record Frame Range. read when recording starts
+        # true while recording with Record Frame Range
         self.record_range = False
         self.bone_convention = "FBX"
         # Resample to Scene Frame Rate enabled, otherwise None
         self.resample_ratio = None
         # the last rotation received for each rigid body, mapped by Motive ID
         self.last_rb_rot = {}
-        # true once the timeline moves while receiving. holds playback
+        # true once the timeline moves while receiving.
+        # pressing Start Receiver sets this to False to swap.
         self.hold_recorded = False
+        # session_uids of the objects object_handler has
+        # linked from their dropdowns
+        self.seen_objects = set()
 
         FRAME_PER_SEC = 30
         self.SEC_PER_FRAME = 1 / FRAME_PER_SEC
@@ -174,10 +179,15 @@ class ConnectionSetup:
             # takes recorded objects back to live
             self.hold_recorded = False
 
+            # link objects whose dropdowns and links disagree
+            self.sync_links()
+
             # start the tick that applies frames.
             # persistent so a file load doesn't remove it,
             # tick() stops itself.
-            if self.tick_timer is None:
+            if self.tick_timer is None or not bpy.app.timers.is_registered(
+                self.tick_timer
+            ):
                 self.tick_timer = self.tick
                 bpy.app.timers.register(
                     self.tick_timer,
@@ -219,11 +229,56 @@ class ConnectionSetup:
                 self.set_rigid_body_objects(m_id, objs - {obj})
 
     def remove_deleted_objects(self):
-        """Removes deleted objects from the rigid bodies they followed."""
+        """Removes deleted objects from the rigid bodies and skeletons
+        they followed."""
         for m_id, objs in list(self.rigid_body_objects.items()):
             remaining = frozenset(obj for obj in objs if object_exists(obj))
             if remaining != objs:
                 self.set_rigid_body_objects(m_id, remaining)
+        armatures = SkeletonRepository.render_object_to_skeleton
+        if not all(object_exists(obj) for obj in armatures):
+            SkeletonRepository.render_object_to_skeleton = {
+                obj: skeleton
+                for obj, skeleton in armatures.items()
+                if object_exists(obj)
+            }
+
+    def link_from_dropdowns(self, obj):
+        """Links a newly seen object to the Motive assets its dropdowns show"""
+        self.seen_objects.add(obj.session_uid)
+        m_id = obj.obj_prop.rigid_bodies
+        if m_id.isdigit():
+            self.assign_rigid_body(obj, int(m_id))
+        if obj.type == "ARMATURE":
+            SkeletonRepository.update_render_object(obj.obj_prop.skeletons, obj)
+
+    def sync_links(self):
+        """Links every object to the Motive assets its dropdowns show.
+        A dropdown whose asset is missing from Motive's list reads as "",
+        and its object keeps the link it has."""
+        self.remove_deleted_objects()
+        # the rigid body each object follows now
+        current = {
+            obj: m_id for m_id, objs in self.rigid_body_objects.items() for obj in objs
+        }
+        rb_objects = {}
+        armatures = SkeletonRepository.render_object_to_skeleton
+        for obj in bpy.data.objects:
+            self.seen_objects.add(obj.session_uid)
+            m_id = obj.obj_prop.rigid_bodies
+            if m_id.isdigit():
+                m_id = int(m_id)
+            elif m_id == "None":
+                m_id = None
+            else:
+                m_id = current.get(obj)
+            if m_id is not None:
+                rb_objects[m_id] = rb_objects.get(m_id, frozenset()) | {obj}
+            skeleton_id = obj.obj_prop.skeletons if obj.type == "ARMATURE" else ""
+            if skeleton_id or (obj.type == "ARMATURE" and obj not in armatures):
+                SkeletonRepository.update_render_object(skeleton_id, obj)
+        # replaced in one step for the NatNet thread
+        self.rigid_body_objects = rb_objects
 
     def set_rigid_body_objects(self, m_id, objs):
         """Stores a rigid body's objects, dropping the rigid body when empty."""
@@ -321,7 +376,8 @@ class ConnectionSetup:
                 self.last_rb_rot[key1] = rot1
 
                 # one tuple per object
-                # (object, pos, rot, frame_num, assetType, ske_rb)
+                # (object, pos, rot, frame_num, assetType, frame_data).
+                # frame_data is None for rigid bodies
                 for obj in objs:
                     values.append((obj, pos1, rot1, frame_num, "rigid_body", None))
 
@@ -330,7 +386,12 @@ class ConnectionSetup:
             skeleton_data = SkeletonRepository.skeletons.get(skeleton_id)
             if skeleton_data is None:
                 continue
-            frame_data = skeleton_data.create_frame_data(data=frame_data)
+            try:
+                frame_data = skeleton_data.create_frame_data(data=frame_data)
+            except KeyError:
+                # the skeleton's bones changed in Motive. skip it until
+                # its new description arrives
+                continue
             values.append(
                 (skeleton_id, skeleton_data, None, frame_num, "skeleton", frame_data)
             )
@@ -448,7 +509,18 @@ class ConnectionSetup:
             self.streaming_client.data_listener = None
             context.window_manager.start_status = False
 
+    def stop_recording(self, context):
+        """Keys the frames that arrived before recording stopped,
+        then recalculates the keys' handles."""
+        for _ in range(self.q.qsize()):
+            self.update_object_loc()
+        context.window_manager.record_status = False
+        self.live_record = False
+        ActionRepository.update_fcurves()
+
     def stop_button_clicked(self, context):  # Stop connection
+        if context.window_manager.record_status:
+            self.stop_recording(context)
         if self.streaming_client:
             self.streaming_client.shutdown()
             self.streaming_client = None
@@ -508,14 +580,24 @@ class ConnectOperator(Operator):
                 conn.streaming_client.shutdown()
             conn.streaming_client = None
             context.window_manager.connection_status = False
-            self.report({"ERROR"}, "Check Toggle System Console")
-            print("error: ", e)
+            # reports the error and prints the traceback to the system console
+            traceback.print_exc()
+            self.report({"ERROR"}, f"Couldn't connect to Motive: {e}")
             return {"CANCELLED"}
 
         return {"FINISHED"}
 
 
-class RefreshAssetsOperator(Operator):
+class ConnectedOperator:
+    """Mixin for operators that only run while connected to Motive."""
+
+    @classmethod
+    def poll(cls, context):
+        # only runs while connected
+        return context.window_manager.connection_status
+
+
+class RefreshAssetsOperator(ConnectedOperator, Operator):
     bl_idname = "wm.refresh_button"
     bl_description = "Refresh the asset list"
     bl_label = "Refresh Assets"
@@ -525,7 +607,7 @@ class RefreshAssetsOperator(Operator):
         return {"FINISHED"}
 
 
-class StartOperator(Operator):
+class StartOperator(ConnectedOperator, Operator):
     bl_idname = "wm.start_button"
     bl_description = "Start receiving the data for every frame"
     bl_label = "Start Receiver"
@@ -538,13 +620,26 @@ class StartOperator(Operator):
         return {"FINISHED"}
 
 
-class PauseOperator(Operator):
+class PauseOperator(ConnectedOperator, Operator):
     bl_idname = "wm.pause_button"
     bl_description = "Stop the data coming in but don't reset the connection"
     bl_label = "Pause"
 
     def execute(self, context):
         ConnectOperator.connection_setup.pause_button_clicked(context)
+        return {"FINISHED"}
+
+
+class MotiveArmatureOperator(ConnectedOperator, Operator):
+    bl_idname = "wm.add_armature"
+    bl_description = "Add Human Meta-Rig with Motive's Skeleton Data"
+    bl_label = "Add Motive Armature"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        # only creates armatures for skeletons in Motive's current asset list.
+        assets = ConnectOperator.connection_setup.assets_motive
+        SkeletonRepository.create_armatures(assets.get("ske_desc", {}))
         return {"FINISHED"}
 
 
@@ -560,6 +655,12 @@ class StartRecordOperator(Operator):
         "the scene's frame range are keyed"
     )
     bl_label = "Start Record"
+
+    @classmethod
+    def poll(cls, context):
+        # only runs while connected and not recording
+        wm = context.window_manager
+        return wm.connection_status and not wm.record_status
 
     def execute(self, context):
         conn = ConnectOperator.connection_setup
@@ -581,15 +682,13 @@ class StopRecordOperator(Operator):
     bl_description = "Stop recording"
     bl_label = "Stop"
 
+    @classmethod
+    def poll(cls, context):
+        # only runs while recording
+        return context.window_manager.record_status
+
     def execute(self, context):
-        # keys the frames that arrived before Stop was pressed
-        conn = ConnectOperator.connection_setup
-        for _ in range(conn.q.qsize()):
-            conn.update_object_loc()
-        context.window_manager.record_status = False
-        conn.live_record = False
-        # recalculate the handles of the keys
-        ActionRepository.update_fcurves()
+        ConnectOperator.connection_setup.stop_recording(context)
         return {"FINISHED"}
 
 
@@ -598,13 +697,21 @@ class newActionOperator(Operator):
     bl_description = "Creates a new Action to record data onto"
     bl_label = "Create New Action"
 
+    @classmethod
+    def poll(cls, context):
+        # greyed out while recording.
+        # a new action mid-take would split the recording between two actions.
+        return not context.window_manager.record_status
+
     def execute(self, context):
         is_updated = ActionRepository.set_take_idx()
         if is_updated is False:
 
             def draw(self, context):
+                name = ActionRepository.get_action_name()
                 self.layout.label(
-                    text=f"You haven't recorded '{ActionRepository.get_action_name()}'. Consider recording it before creating a new action.",
+                    text=f"You haven't recorded '{name}'. "
+                    "Consider recording it before creating a new action.",
                 )
 
             bpy.context.window_manager.popup_menu(draw, title="Warning", icon="ERROR")
@@ -617,10 +724,9 @@ class ResetOperator(Operator):
     bl_label = "Stop Connection"
 
     def execute(self, context):
-        SkeletonRepository.clear()
-
         existing_connection = ConnectOperator.connection_setup
         existing_connection.stop_button_clicked(context)
+        SkeletonRepository.clear()
         existing_connection.reset_to_initial()
 
         reset_plugin_properties()

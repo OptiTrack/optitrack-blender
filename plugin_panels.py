@@ -1,13 +1,8 @@
-import bpy
-
 from bpy.types import Panel
-
 from . import plugin_operators
 from .icon_viewer import IconsLoader
-from .plugin_operators import ConnectOperator
-from .plugin_skeletons import MotiveArmatureOperator
+from .plugin_operators import ConnectOperator, MotiveArmatureOperator
 from .repository.action import ActionRepository
-
 from .repository.skeleton import SkeletonRepository
 
 

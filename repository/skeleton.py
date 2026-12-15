@@ -82,8 +82,8 @@ class SkeletonData:
         return self.bones[bone_id]
 
     def bone_names(self) -> dict[int, str]:
-        '''Builds a short summary of a skeleton's bones,
-        mapping each bone ID to its name.'''
+        """Builds a short summary of a skeleton's bones,
+        mapping each bone ID to its name."""
         return {bone_id: bone.bone_name for bone_id, bone in self.bones.items()}
 
     def create_armature(
@@ -215,6 +215,9 @@ class SkeletonData:
 
         except ReferenceError:
             SkeletonRepository.remove_render_object(object)
+        # ensures a malformed bone in Blender skips this armature only
+        except KeyError:
+            pass
 
 
 class SkeletonRepository:
@@ -228,7 +231,7 @@ class SkeletonRepository:
         stored = cls.skeletons.get(skeleton.skeleton_id)
         if stored is not None and stored.bone_names() == skeleton.bone_names():
             return
-        cls.skeletons[skeleton.skeleton_id] = skeleton
+        cls.skeletons = {**cls.skeletons, skeleton.skeleton_id: skeleton}
 
     @classmethod
     def set_transform_matrix(cls) -> None:
@@ -240,12 +243,13 @@ class SkeletonRepository:
         bpy.context.view_layer.objects.active = active_object
 
     @classmethod
-    def create_armatures(
-        cls,
-    ) -> int:
+    def create_armatures(cls, skeleton_ids) -> int:
+        """Creates armatures for each skeleton
+        in Motive's current asset list."""
         num_armatures = 0
         for skeleton in cls.skeletons.values():
-            num_armatures += skeleton.create_armature()
+            if skeleton.skeleton_id in skeleton_ids:
+                num_armatures += skeleton.create_armature()
         return num_armatures
 
     @classmethod
@@ -259,7 +263,6 @@ class SkeletonRepository:
 
     @classmethod
     def remove_render_object(cls, object: Object):
-        # build a new dict without this object to avoid KeyError.
         cls.render_object_to_skeleton = {
             o: s for o, s in cls.render_object_to_skeleton.items() if o is not object
         }

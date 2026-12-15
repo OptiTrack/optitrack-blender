@@ -1,3 +1,6 @@
+# CLAUDE SESS 2026-12-15: imports at the top of the module (flake8 E402)
+import bpy  # Blender Python Module
+
 # Edit -> Preferences -> Add-ons
 bl_info = {
     "name": "Motive Blender Plugin",
@@ -10,8 +13,6 @@ bl_info = {
     "category": "OptiTrack",
 }
 
-import bpy  # Blender Python Module
-
 
 # Register and unregister classes
 def register():
@@ -20,7 +21,6 @@ def register():
         icon_viewer,
         plugin_operators,
         plugin_panels,
-        plugin_skeletons,
         property_definitions,
     )
 
@@ -42,7 +42,7 @@ def register():
         plugin_operators.StartRecordOperator,
         plugin_operators.StopRecordOperator,
         plugin_operators.newActionOperator,
-        plugin_skeletons.MotiveArmatureOperator,
+        plugin_operators.MotiveArmatureOperator,
         plugin_panels.Info,
     ]
 
