@@ -1,7 +1,6 @@
 import ipaddress
 import struct
 from queue import Queue
-from threading import Lock
 from time import sleep, time
 
 import bpy
@@ -19,12 +18,21 @@ def reset_plugin_properties():
     wm = bpy.context.window_manager
     wm.connection_status = False
     wm.start_status = False
-    wm.record1_status = False
-    wm.record2_status = False
+    # flag for recording status, True when plugin is recording using any method
+    wm.record_status = False
     # clears the dropdowns without running their update functions
     for obj in bpy.data.objects:
         obj.obj_prop.property_unset("rigid_bodies")
         obj.obj_prop.property_unset("skeletons")
+
+
+def object_exists(obj):
+    """False once a Blender object has been deleted."""
+    try:
+        obj.name
+    except ReferenceError:
+        return False
+    return True
 
 
 def timeline_playing():
@@ -81,14 +89,15 @@ class ConnectionSetup:
         self.streaming_client = None
         self.indicate_model_changed = None
         self.indicate_motive_edit = None
-        self.assets_motive = {}  # ( {assetType: {motive_ID: motive_name}} )
-        self.assets_blender = {}  # ( {assetType: {motive_ID: blender_ID}} )
-        self.rev_assets_blender = {}  # ( {blender_ID: {object, motive_ID, assetType}} )
+        # the objects each Motive rigid body animates
+        # mapped by {motive_ID: frozenset of Blender objects}
+        self.rigid_body_objects = {}
         self.q = Queue()
-        self.l = Lock()
         self.is_running = None
         self.frame_start = 0
         self.live_record = False
+        # true while recording with Record Frame Range. read when recording starts
+        self.record_range = False
         self.bone_convention = "FBX"
         # Resample to Scene Frame Rate enabled, otherwise None
         self.resample_ratio = None
@@ -100,6 +109,14 @@ class ConnectionSetup:
         FRAME_PER_SEC = 30
         self.SEC_PER_FRAME = 1 / FRAME_PER_SEC
         self.current_time = time()
+
+    @property
+    def assets_motive(self):
+        """Motive's asset descriptions, as the NatNet client last received them.
+        ( {"rb_desc": {motive_ID: {"name": ...}}, "ske_desc": {...}} )"""
+        if self.streaming_client is None:
+            return {}
+        return self.streaming_client.desc_dict
 
     def connect_button_clicked(self, options, context):
         self.streaming_client.set_client_address(options["clientAddress"])
@@ -173,10 +190,9 @@ class ConnectionSetup:
         timeline while receiving to swap live data and recording animations."""
         wm = bpy.context.window_manager
         # the plugin moves the timeline itself while recording
-        if not wm.start_status or wm.record1_status or wm.record2_status:
+        if not wm.start_status or wm.record_status:
             return
-        rb_ids = set().union(*self.assets_blender.get("rigid_body", {}).values())
-        assigned = [self.rev_assets_blender[b_id]["obj"] for b_id in rb_ids]
+        assigned = list(set().union(*self.rigid_body_objects.values()))
         assigned += SkeletonRepository.get_render_skeletons()
         if not self.hold_recorded and any(has_recording(obj) for obj in assigned):
             self.hold_recorded = True
@@ -190,30 +206,31 @@ class ConnectionSetup:
             sleep(0.01)
         return self.streaming_client.connected()
 
-    def assign_rigid_body(self, b_id, m_id):
-        """Assigns a Motive rigid body a new Blender object to animate."""
-        rb_objects = self.assets_blender.setdefault("rigid_body", {})
-        rb_objects[m_id] = rb_objects.get(m_id, frozenset()) | {b_id}
+    def assign_rigid_body(self, obj, m_id):
+        """Adds a Blender object to the objects a Motive rigid body animates.
+        Creates new sets to replace old ones for thread safety."""
+        objs = self.rigid_body_objects.get(m_id, frozenset())
+        self.rigid_body_objects[m_id] = objs | {obj}
 
-    def unassign_rigid_body(self, b_id, m_id):
-        """Removes a Blender object from the set
-        of objects assigned to a Motive rigid body."""
-        rb_objects = self.assets_blender.get("rigid_body", {})
-        # new set prevents the NatNet thread from
-        # reading a set while it's being edited
-        remaining = rb_objects.get(m_id, frozenset()) - {b_id}
-        if remaining:
-            rb_objects[m_id] = remaining
+    def unassign_rigid_body(self, obj):
+        """Removes a Blender object from the rigid body it follows."""
+        for m_id, objs in list(self.rigid_body_objects.items()):
+            if obj in objs:
+                self.set_rigid_body_objects(m_id, objs - {obj})
+
+    def remove_deleted_objects(self):
+        """Removes deleted objects from the rigid bodies they followed."""
+        for m_id, objs in list(self.rigid_body_objects.items()):
+            remaining = frozenset(obj for obj in objs if object_exists(obj))
+            if remaining != objs:
+                self.set_rigid_body_objects(m_id, remaining)
+
+    def set_rigid_body_objects(self, m_id, objs):
+        """Stores a rigid body's objects, dropping the rigid body when empty."""
+        if objs:
+            self.rigid_body_objects[m_id] = objs
         else:
-            rb_objects.pop(m_id, None)
-
-    def get_desc_dict(self):
-        '''Array of all rigid bodies in the .tak file.
-        Keep the rigid body assignments when Motive's asset list changes.
-        Assignments are keyed by Motive ID, so an asset deleted in Motive
-        stops sending data, and its object picks up again if the asset
-        comes back with the same ID.'''
-        self.assets_motive = self.streaming_client.desc_dict
+            self.rigid_body_objects.pop(m_id, None)
 
     def request_data_descriptions(self):
         """Requests fresh data descriptions of the scene from Motive.
@@ -288,10 +305,10 @@ class ConnectionSetup:
         values = []
 
         # one entry per object assigned to the rigid body
-        rb_objects = self.assets_blender.get("rigid_body", {})
+        rb_objects = self.rigid_body_objects
         for key1 in data_dict["rb_data"]:
-            b_ids = rb_objects.get(key1)
-            if b_ids:
+            objs = rb_objects.get(key1)
+            if objs:
                 m_val = data_dict["rb_data"][key1]  # rb.m_id = key1
 
                 # Z-Up with quats
@@ -303,10 +320,10 @@ class ConnectionSetup:
                     rot1.negate()
                 self.last_rb_rot[key1] = rot1
 
-                # sequence -> (assetID, pos, rot, frame_num, assetType, ske_rb)
-                for b_id in b_ids:
-                    value = (b_id, pos1, rot1, frame_num, "rigid_body", None)
-                    values.append(value)
+                # one tuple per object
+                # (object, pos, rot, frame_num, assetType, ske_rb)
+                for obj in objs:
+                    values.append((obj, pos1, rot1, frame_num, "rigid_body", None))
 
         for skeleton_id, frame_data in data_dict["ske_data"].items():
             # skip a skeleton whose description hasn't arrived yet
@@ -330,7 +347,7 @@ class ConnectionSetup:
         if not wm.start_status and self.q.empty():
             self.tick_timer = None
             return None
-        if wm.record1_status or wm.record2_status:
+        if wm.record_status:
             if timeline_playing():
                 stop_playback()
                 show_message("Playback is paused while recording.")
@@ -346,229 +363,83 @@ class ConnectionSetup:
         return TICK_INTERVAL_SECONDS
 
     def update_object_loc(self):
-        self.l.acquire()
-        try:
+        """Applies the oldest queued frame to the assigned objects
+        and keys it while recording. Each frame determines which scene frame
+        to key, then poses every rigid body and skeleton the same way:
+        - Live mode keys from 0 at the first recorded frame,
+          edit mode keys on Motive's frame numbers.
+        - In edit mode, Record sets the scene's end frame to the newest frame.
+        - Record Frame Range keys only frames inside the scene's frame range.
+        Objects deleted after their frame was queued are skipped."""
+        if self.q.empty():
+            return
+        q_vals = self.q.get()
+        scene = bpy.context.scene
+        recording = bpy.context.window_manager.record_status
+        live_mode = not self.indicate_motive_edit
 
-            if not self.q.empty():
-                q_vals = self.q.get()
+        # resample while recording if enabled
+        if self.resample_ratio is not None and recording:
+            q_vals = self.resample_frame(q_vals)
 
-                # resample while recording if enabled
-                if self.resample_ratio is not None and (
-                    bpy.context.window_manager.record1_status
-                    or bpy.context.window_manager.record2_status
-                ):
-                    q_vals = self.resample_frame(q_vals)
+        current_frame = None
+        for q_val in q_vals:
+            # the frame to key this asset on, or None when not keying
+            key_frame = None
+            if recording:
+                if live_mode:
+                    # live mode keys from 0 at the first recorded frame
+                    if not self.live_record:
+                        self.frame_start = q_val[3]
+                        self.live_record = True
+                    frame = q_val[3] - self.frame_start
+                else:
+                    # edit mode keys on Motive's frame numbers
+                    frame = q_val[3]
+                    # Record extends the scene to the newest frame
+                    if not self.record_range and scene.frame_end <= frame:
+                        scene.frame_end = frame
+                in_range = scene.frame_start <= frame <= scene.frame_end
+                if self.record_range and not in_range:
+                    # live mode still moves the playhead outside the range
+                    if live_mode:
+                        current_frame = frame
+                    continue
+                key_frame = current_frame = frame
 
-                current_frame = None
+            try:
+                if q_val[4] == "rigid_body":
+                    obj, pos, rot = q_val[:3]
+                    # leave recorded objects to the timeline
+                    # while live view is held
+                    held = key_frame is None and self.hold_recorded
+                    if held and has_recording(obj):
+                        continue
+                    obj.location = pos
+                    obj.rotation_mode = "QUATERNION"
+                    obj.rotation_quaternion = rot
+                    if key_frame is not None:
+                        ActionRepository.assign_action(obj)
+                        ActionRepository.object_keyframe_insert(obj, key_frame)
+                elif q_val[4] == "skeleton":
+                    _, skeleton_data, _, _, _, frame_data = q_val
+                    SkeletonRepository.render_skeletons_and_insert_keyframe(
+                        keyframe_num=key_frame,
+                        target_skeleton_data=skeleton_data,
+                        frame_data=frame_data,
+                        # skip recorded armatures while live view is held
+                        skip_recorded=key_frame is None and self.hold_recorded,
+                    )
+            except (KeyError, ReferenceError):
+                # the object was deleted, or Motive's assets changed,
+                # since the frame was queued
+                pass
 
-                for q_val in q_vals:
-                    try:
-                        # live mode
-                        if self.indicate_motive_edit == False:
-                            # no definitive keyframes
-                            if bpy.context.window_manager.record2_status == True:
-                                if self.live_record == False:
-                                    self.frame_start = q_val[3]
-                                self.live_record = True
-                                current_frame = q_val[3] - self.frame_start
-                                # q_val[4] -> assetType, q_val[0] -> rbID
-                                if q_val[4] == "rigid_body":
-                                    my_obj = self.rev_assets_blender[q_val[0]]["obj"]
-                                    my_obj.location = q_val[1]
-                                    my_obj.rotation_mode = "QUATERNION"
-                                    my_obj.rotation_quaternion = q_val[2]
-
-                                    ActionRepository.assign_action(my_obj)
-                                    ActionRepository.object_keyframe_insert(
-                                        my_obj, current_frame
-                                    )
-
-                                elif q_val[4] == "skeleton":
-                                    (
-                                        skeleton_id,
-                                        skeleton_data,
-                                        _,
-                                        frame_num,
-                                        _,
-                                        frame_data,
-                                    ) = q_val
-                                    SkeletonRepository.render_skeletons_and_insert_keyframe(
-                                        keyframe_num=current_frame,
-                                        target_skeleton_data=skeleton_data,
-                                        frame_data=frame_data,
-                                    )
-
-                            # selective keyframes
-                            elif bpy.context.window_manager.record1_status == True:
-                                if self.live_record == False:
-                                    self.frame_start = q_val[3]
-                                self.live_record = True
-                                current_frame = q_val[3] - self.frame_start
-                                if (
-                                    bpy.context.scene.frame_start
-                                    <= current_frame
-                                    <= bpy.context.scene.frame_end
-                                ):
-                                    if q_val[4] == "rigid_body":
-                                        my_obj = self.rev_assets_blender[q_val[0]][
-                                            "obj"
-                                        ]
-                                        my_obj.location = q_val[1]
-                                        my_obj.rotation_mode = "QUATERNION"
-                                        my_obj.rotation_quaternion = q_val[2]
-
-                                        ActionRepository.assign_action(my_obj)
-                                        ActionRepository.object_keyframe_insert(
-                                            my_obj, current_frame
-                                        )
-                                    elif q_val[4] == "skeleton":
-                                        (
-                                            skeleton_id,
-                                            skeleton_data,
-                                            _,
-                                            frame_num,
-                                            _,
-                                            frame_data,
-                                        ) = q_val
-                                        SkeletonRepository.render_skeletons_and_insert_keyframe(
-                                            keyframe_num=current_frame,
-                                            target_skeleton_data=skeleton_data,
-                                            frame_data=frame_data,
-                                        )
-
-                            # no recording
-                            else:
-                                if q_val[4] == "rigid_body":
-                                    my_obj = self.rev_assets_blender[q_val[0]]["obj"]
-                                    # leave recorded objects to the timeline
-                                    # while live view is being held
-                                    if self.hold_recorded and has_recording(my_obj):
-                                        continue
-                                    my_obj.location = q_val[1]
-                                    my_obj.rotation_mode = "QUATERNION"
-                                    my_obj.rotation_quaternion = q_val[2]
-                                elif q_val[4] == "skeleton":
-                                    (
-                                        skeleton_id,
-                                        skeleton_data,
-                                        _,
-                                        _,
-                                        _,
-                                        frame_data,
-                                    ) = q_val
-                                    SkeletonRepository.render_skeletons_and_insert_keyframe(
-                                        target_skeleton_data=skeleton_data,
-                                        frame_data=frame_data,
-                                        # skip recorded armatures while live view is held
-                                        skip_recorded=self.hold_recorded,
-                                    )
-
-                        # edit mode
-                        else:
-                            # no definitive keyframes
-                            if bpy.context.window_manager.record2_status == True:
-                                if bpy.context.scene.frame_end <= q_val[3]:
-                                    bpy.context.scene.frame_end = q_val[3]
-
-                                current_frame = q_val[3]
-
-                                if q_val[4] == "rigid_body":
-                                    my_obj = self.rev_assets_blender[q_val[0]]["obj"]
-                                    my_obj.location = q_val[1]
-                                    my_obj.rotation_mode = "QUATERNION"
-                                    my_obj.rotation_quaternion = q_val[2]
-
-                                    ActionRepository.assign_action(my_obj)
-                                    ActionRepository.object_keyframe_insert(
-                                        my_obj, current_frame
-                                    )
-                                elif q_val[4] == "skeleton":
-                                    (
-                                        skeleton_id,
-                                        skeleton_data,
-                                        _,
-                                        frame_num,
-                                        _,
-                                        frame_data,
-                                    ) = q_val
-                                    SkeletonRepository.render_skeletons_and_insert_keyframe(
-                                        keyframe_num=current_frame,
-                                        target_skeleton_data=skeleton_data,
-                                        frame_data=frame_data,
-                                    )
-
-                            # selective keyframes
-                            elif bpy.context.window_manager.record1_status == True:
-                                if (
-                                    bpy.context.scene.frame_start
-                                    <= q_val[3]
-                                    <= bpy.context.scene.frame_end
-                                ):
-                                    current_frame = q_val[3]
-
-                                    if q_val[4] == "rigid_body":
-                                        my_obj = self.rev_assets_blender[q_val[0]][
-                                            "obj"
-                                        ]
-                                        my_obj.location = q_val[1]
-                                        my_obj.rotation_mode = "QUATERNION"
-                                        my_obj.rotation_quaternion = q_val[2]
-
-                                        ActionRepository.assign_action(my_obj)
-                                        ActionRepository.object_keyframe_insert(
-                                            my_obj, current_frame
-                                        )
-                                    elif q_val[4] == "skeleton":
-                                        (
-                                            skeleton_id,
-                                            skeleton_data,
-                                            _,
-                                            frame_num,
-                                            _,
-                                            frame_data,
-                                        ) = q_val
-                                        SkeletonRepository.render_skeletons_and_insert_keyframe(
-                                            keyframe_num=current_frame,
-                                            target_skeleton_data=skeleton_data,
-                                            frame_data=frame_data,
-                                        )
-
-                            # no recording
-                            else:
-                                if q_val[4] == "rigid_body":
-                                    my_obj = self.rev_assets_blender[q_val[0]]["obj"]
-                                    # leave recorded objects to the timeline
-                                    # while live view is held
-                                    if self.hold_recorded and has_recording(my_obj):
-                                        continue
-                                    my_obj.location = q_val[1]
-                                    my_obj.rotation_mode = "QUATERNION"
-                                    my_obj.rotation_quaternion = q_val[2]
-                                elif q_val[4] == "skeleton":
-                                    (
-                                        skeleton_id,
-                                        skeleton_data,
-                                        _,
-                                        _,
-                                        _,
-                                        frame_data,
-                                    ) = q_val
-                                    SkeletonRepository.render_skeletons_and_insert_keyframe(
-                                        target_skeleton_data=skeleton_data,
-                                        frame_data=frame_data,
-                                        skip_recorded=self.hold_recorded,
-                                    )
-                    except KeyError:
-                        # if object id updated in middle of the running .tak
-                        pass
-
-                if current_frame is not None and (
-                    time() - self.current_time >= self.SEC_PER_FRAME
-                ):
-                    bpy.context.scene.frame_set(current_frame)
-                    self.current_time = time()
-        finally:
-            self.l.release()
+        if current_frame is not None and (
+            time() - self.current_time >= self.SEC_PER_FRAME
+        ):
+            scene.frame_set(current_frame)
+            self.current_time = time()
 
     def pause_button_clicked(
         self, context
@@ -683,26 +554,30 @@ RESAMPLE_FAILED_MESSAGE = (
 
 
 class StartRecordOperator(Operator):
-    bl_idname = "wm.start_record2"
-    bl_description = "Start recording"
+    bl_idname = "wm.start_record"
+    bl_description = (
+        "Start recording. With Record Frame Range on, only frames inside "
+        "the scene's frame range are keyed"
+    )
     bl_label = "Start Record"
 
     def execute(self, context):
+        conn = ConnectOperator.connection_setup
         if stop_playback():
             self.report({"INFO"}, "Stopped playback to record.")
         # recorded objects follow live again after this recording
-        ConnectOperator.connection_setup.hold_recorded = False
+        conn.hold_recorded = False
         ActionRepository.cache_fcurves(SkeletonRepository.get_render_skeletons())
         # set up Resample to Scene Frame Rate
-        if not ConnectOperator.connection_setup.start_resampling(context):
+        if not conn.start_resampling(context):
             self.report({"WARNING"}, RESAMPLE_FAILED_MESSAGE)
-        context.window_manager.record2_status = True
-        context.window_manager.record1_status = False
+        conn.record_range = context.scene.init_prop.custom_recording
+        context.window_manager.record_status = True
         return {"FINISHED"}
 
 
 class StopRecordOperator(Operator):
-    bl_idname = "wm.stop_record2"
+    bl_idname = "wm.stop_record"
     bl_description = "Stop recording"
     bl_label = "Stop"
 
@@ -711,60 +586,7 @@ class StopRecordOperator(Operator):
         conn = ConnectOperator.connection_setup
         for _ in range(conn.q.qsize()):
             conn.update_object_loc()
-        context.window_manager.record2_status = False
-        conn.live_record = False
-        # recalculate the handles of the keys
-        ActionRepository.update_fcurves()
-        return {"FINISHED"}
-
-
-class StartEndFrameOperator(Operator):
-    bl_idname = "wm.set_frame"
-    bl_description = "Set Frames for Recording"
-    bl_label = "Set Frames for Recording"
-
-    start_frame: bpy.props.IntProperty(name="Start Frame", default=0)
-    end_frame: bpy.props.IntProperty(name="End Frame", default=250)
-
-    def execute(self, context):
-        bpy.context.scene.frame_start = self.start_frame
-        bpy.context.scene.frame_end = self.end_frame
-        return {"FINISHED"}
-
-    def invoke(self, context, event):
-        return context.window_manager.invoke_props_dialog(self)
-
-
-class StartFrameRecordOperator(Operator):
-    bl_idname = "wm.start_record1"
-    bl_description = "Start recording"
-    bl_label = "Start Record"
-
-    def execute(self, context):
-        if stop_playback():
-            self.report({"INFO"}, "Stopped playback to record.")
-        # recorded objects follow live again after this recording
-        ConnectOperator.connection_setup.hold_recorded = False
-        ActionRepository.cache_fcurves(SkeletonRepository.get_render_skeletons())
-        # set up Resample to Scene Frame Rate
-        if not ConnectOperator.connection_setup.start_resampling(context):
-            self.report({"WARNING"}, RESAMPLE_FAILED_MESSAGE)
-        context.window_manager.record1_status = True
-        context.window_manager.record2_status = False
-        return {"FINISHED"}
-
-
-class StopFrameRecordOperator(Operator):
-    bl_idname = "wm.stop_record1"
-    bl_description = "Stop recording"
-    bl_label = "Stop"
-
-    def execute(self, context):
-        # keys the frames that arrived before Stop was pressed
-        conn = ConnectOperator.connection_setup
-        for _ in range(conn.q.qsize()):
-            conn.update_object_loc()
-        context.window_manager.record1_status = False
+        context.window_manager.record_status = False
         conn.live_record = False
         # recalculate the handles of the keys
         ActionRepository.update_fcurves()

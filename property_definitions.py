@@ -29,22 +29,13 @@ def get_rb_id_names(self, context):
 
 
 def update_rb_list(self, context):
-    m_id = self.rigid_bodies
-    current_obj = bpy.data.objects[self.obj_name]
-    b_obj_id = current_obj.id_data.session_uid
+    obj = self.id_data
     existing_conn = ConnectOperator.connection_setup
 
-    # unassign the object from the rigid body it followed
-    rev_m_id = existing_conn.rev_assets_blender[b_obj_id]["m_ID"]
-    if rev_m_id != "None":
-        existing_conn.unassign_rigid_body(b_obj_id, rev_m_id)
-        existing_conn.rev_assets_blender[b_obj_id]["m_ID"] = "None"
-
-    if m_id != "None":
-        m_id = int(m_id)
-        # adds the object to the rigid body's animated objects
-        existing_conn.assign_rigid_body(b_obj_id, m_id)
-        existing_conn.rev_assets_blender[b_obj_id]["m_ID"] = m_id
+    # move the object from the rigid body it followed to the new one
+    existing_conn.unassign_rigid_body(obj)
+    if self.rigid_bodies != "None":
+        existing_conn.assign_rigid_body(obj, int(self.rigid_bodies))
 
 
 def get_skeleton_id_names(self, context):
@@ -52,9 +43,9 @@ def get_skeleton_id_names(self, context):
 
 
 def update_skeleton_list(self, context):
-    m_id = self.skeletons
-    current_obj = bpy.data.objects[self.obj_name]
-    SkeletonRepository.update_render_object(skeleton_id=m_id, object=current_obj)
+    SkeletonRepository.update_render_object(
+        skeleton_id=self.skeletons, object=self.id_data
+    )
 
 
 class CustomObjectProperties(PropertyGroup):
@@ -74,8 +65,6 @@ class CustomObjectProperties(PropertyGroup):
         options={"SKIP_SAVE"},
     )
 
-    obj_name: StringProperty(default="", options={"SKIP_SAVE"})
-
 
 class CustomSceneProperties(PropertyGroup):
     server_address: StringProperty(
@@ -86,7 +75,11 @@ class CustomSceneProperties(PropertyGroup):
         name="Client IP", description="IP of Blender", default="127.0.0.1"
     )
 
-    custom_recording: BoolProperty(name="Record Frame Range", default=False)
+    custom_recording: BoolProperty(
+        name="Record Frame Range",
+        description="Only key frames inside the scene's start and end frames",
+        default=False,
+    )
 
     # record on the scene's clock. off by default.
     resample_recording: BoolProperty(

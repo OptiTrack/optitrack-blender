@@ -150,14 +150,12 @@ class Recorder(Panel):
 
     def draw(self, context):
         layout = self.layout
-        Scene = context.scene
-        initprop = Scene.init_prop
+        initprop = context.scene.init_prop
+        wm = context.window_manager
 
         row = layout.row(align=True)
-        if context.window_manager.connection_status:
-            # no definite keyframes
-            row.enabled = not initprop.custom_recording
-            if context.window_manager.record2_status:
+        if wm.connection_status:
+            if wm.record_status:
                 row.operator(
                     plugin_operators.StopRecordOperator.bl_idname,
                     text=plugin_operators.StopRecordOperator.bl_label,
@@ -170,39 +168,17 @@ class Recorder(Panel):
                     icon_value=IconsLoader.get_icon("Record"),
                 )
 
-            # read when recording starts
-            row = layout.row(align=True)
-            # locked while recording
-            row.enabled = not (
-                context.window_manager.record1_status
-                or context.window_manager.record2_status
-            )
-            row.prop(initprop, "resample_recording")
+            col = layout.column(align=True)
+            # both checkboxes read when recording starts
+            # and are locked while recording
+            col.enabled = not wm.record_status
+            col.prop(initprop, "resample_recording")
+            col.prop(initprop, "custom_recording")
 
             row = layout.row(align=True)
-            row.prop(initprop, "custom_recording")
-
-            # selective keyframes
-            row = layout.row(align=True)
-            row.enabled = initprop.custom_recording
-            row.operator(
-                plugin_operators.StartEndFrameOperator.bl_idname,
-                text="Select Frame Range",
-            )
-            row = layout.row(align=True)
-            row.enabled = initprop.custom_recording
-            if context.window_manager.record1_status:
-                row.operator(
-                    plugin_operators.StopFrameRecordOperator.bl_idname,
-                    text=plugin_operators.StopRecordOperator.bl_label,
-                    icon_value=IconsLoader.get_icon("RecordStop"),
-                )
-            else:
-                row.operator(
-                    plugin_operators.StartFrameRecordOperator.bl_idname,
-                    text=plugin_operators.StartRecordOperator.bl_label,
-                    icon_value=IconsLoader.get_icon("Record"),
-                )
+            row.enabled = initprop.custom_recording and not wm.record_status
+            row.prop(context.scene, "frame_start", text="Start")
+            row.prop(context.scene, "frame_end", text="End")
 
             layout.label(
                 text=f"Current Action Name: {ActionRepository.get_action_name()}"
@@ -235,9 +211,9 @@ class AssignObjects(Panel):
 
         existing_conn = plugin_operators.ConnectOperator.connection_setup
         if existing_conn.streaming_client:
-            existing_conn.get_desc_dict()
-            if bpy.context.active_object.select_get():
-                obj = bpy.context.active_object
+            # uses the object the Properties editor shows
+            obj = context.object
+            if obj is not None:
                 objprop = obj.obj_prop
                 row = layout.row(align=True)
                 obj_name = obj.name
@@ -270,8 +246,8 @@ class AllocatedObjects(Panel):
     def poll(
         cls, context
     ):  # sub panel created only if there are assigned motive objects to show
-        d = plugin_operators.ConnectOperator.connection_setup.assets_blender
-        return bool(d.get("rigid_body")) or bool(
+        conn = plugin_operators.ConnectOperator.connection_setup
+        return bool(conn.rigid_body_objects) or bool(
             SkeletonRepository.get_render_skeletons()
         )
 
@@ -280,11 +256,11 @@ class AllocatedObjects(Panel):
         layout = self.layout
         # each rigid body can animate multiple objects
         rb_desc = existing_conn.assets_motive.get("rb_desc", {})
-        for m_ID, b_IDs in existing_conn.assets_blender.get("rigid_body", {}).items():
+        for m_ID, objs in existing_conn.rigid_body_objects.items():
             # assignments outlive an asset that was removed in Motive
             m_obj_name = rb_desc.get(m_ID, {}).get("name", "(not in Motive)")
-            for b_ID in b_IDs:
-                b_obj_name = existing_conn.rev_assets_blender[b_ID]["obj"].name
+            for obj in objs:
+                b_obj_name = obj.name
                 row = layout.row(align=True)
                 row.alert = True
                 row.label(

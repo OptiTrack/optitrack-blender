@@ -41,9 +41,6 @@ def register():
         plugin_operators.PauseOperator,
         plugin_operators.StartRecordOperator,
         plugin_operators.StopRecordOperator,
-        plugin_operators.StartEndFrameOperator,
-        plugin_operators.StartFrameRecordOperator,
-        plugin_operators.StopFrameRecordOperator,
         plugin_operators.newActionOperator,
         plugin_skeletons.MotiveArmatureOperator,
         plugin_panels.Info,
@@ -58,12 +55,7 @@ def register():
     bpy.types.WindowManager.start_status = bpy.props.BoolProperty(
         name="Start Status", default=False
     )
-    # Record Frame Range
-    bpy.types.WindowManager.record1_status = bpy.props.BoolProperty(
-        name="Record Status", default=False
-    )
-    # Record
-    bpy.types.WindowManager.record2_status = bpy.props.BoolProperty(
+    bpy.types.WindowManager.record_status = bpy.props.BoolProperty(
         name="Record Status", default=False
     )
 
@@ -103,8 +95,7 @@ def unregister():
 
     del bpy.types.WindowManager.connection_status
     del bpy.types.WindowManager.start_status
-    del bpy.types.WindowManager.record1_status
-    del bpy.types.WindowManager.record2_status
+    del bpy.types.WindowManager.record_status
 
     del bpy.types.Scene.init_prop
     del bpy.types.Object.obj_prop

@@ -98,7 +98,6 @@ class SkeletonData:
 
             # assigns the new armature to its associated Motive skeleton
             if is_create_armature:
-                armature_object.obj_prop.obj_name = armature_object.name
                 armature_object.obj_prop.skeletons = str(self.skeleton_id)
 
             def get_bone_direction(head: Vector) -> Vector:

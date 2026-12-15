@@ -13,47 +13,14 @@ from .repository.skeleton import SkeletonRepository
 @persistent
 def object_handler(scene):
     if bpy.context.window_manager.connection_status:
-        existing_conn = ConnectOperator.connection_setup
-        # finds deleted objects.
-        deleted_ids = []
-        for b_id, entry in existing_conn.rev_assets_blender.items():
-            try:
-                entry["obj"].name
-            except ReferenceError:
-                deleted_ids.append(b_id)
+        # remove deleted objects from the rigid bodies they followed
+        ConnectOperator.connection_setup.remove_deleted_objects()
 
-        for b_id in deleted_ids:
-            # remove the deleted object from its rigid body
-            m_id = existing_conn.rev_assets_blender[b_id]["m_ID"]
-            if m_id != "None":
-                existing_conn.unassign_rigid_body(b_id, m_id)
-            del existing_conn.rev_assets_blender[b_id]
-
-        # update the dictionary every time the scene updates
+        # Bind each armature object the first time it's seen
+        # to the skeleton in its dropdown
         for obj in bpy.data.objects:
-            uid = obj.id_data.session_uid  # session-wide identifier for the data block
-            if obj.type == "MESH":
-                asset_type = "rigid_body"
-            elif obj.type == "ARMATURE":
-                asset_type = "skeleton"
-            else:
-                asset_type = obj.type
-            if uid not in existing_conn.rev_assets_blender:
-                existing_conn.rev_assets_blender[uid] = {
-                    "obj": obj,
-                    "m_ID": "None",
-                    "asset_type": asset_type,
-                }
-            else:
-                existing_conn.rev_assets_blender[uid]["obj"] = obj
-            obj.obj_prop.obj_name = (
-                obj.name
-            )  # assign object's name as one of the custom properties
-
-            # Bind each armature object the first time it's seen
-            # to the skeleton in its dropdown
             if (
-                asset_type == "skeleton"
+                obj.type == "ARMATURE"
                 and obj not in SkeletonRepository.render_object_to_skeleton
             ):
                 SkeletonRepository.update_render_object(obj.obj_prop.skeletons, obj)
@@ -74,21 +41,19 @@ def undo_handler(scene, *args):
     if not bpy.context.window_manager.connection_status:
         return
     conn = ConnectOperator.connection_setup
-    conn.rev_assets_blender = {}
     SkeletonRepository.render_object_to_skeleton = {}
-    # records every object again and binds armatures to their skeletons
+    # binds armatures to their skeletons
     object_handler(scene)
     rb_objects = {}
+    # rebuilds in-memory rigid body objects from the existing scene objects
     for obj in bpy.data.objects:
         m_id = obj.obj_prop.rigid_bodies
         if m_id.isdigit():
             m_id = int(m_id)
-            rb_objects[m_id] = rb_objects.get(m_id, frozenset()) | {obj.session_uid}
-            conn.rev_assets_blender[obj.session_uid]["m_ID"] = m_id
-    conn.assets_blender["rigid_body"] = rb_objects
+            rb_objects[m_id] = rb_objects.get(m_id, frozenset()) | {obj}
+    conn.rigid_body_objects = rb_objects
     # a recording keys into F-curves of the replaced objects, so cache them again
-    wm = bpy.context.window_manager
-    if wm.record1_status or wm.record2_status:
+    if bpy.context.window_manager.record_status:
         ActionRepository.cache_fcurves(SkeletonRepository.get_render_skeletons())
 
 
