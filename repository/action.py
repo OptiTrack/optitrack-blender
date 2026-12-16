@@ -1,6 +1,5 @@
 import re
 from enum import IntEnum
-from typing import Protocol
 
 import bpy
 from bpy.types import (
@@ -14,6 +13,18 @@ if bpy.app.version >= (5, 0, 0):
     from bpy.types import ActionChannelbagFCurves as ActionFCurves
 else:
     from bpy.types import ActionFCurves
+
+
+def has_recording(object: Object) -> bool:
+    """True when the object has an action, so the timeline animates it."""
+    try:
+        return (
+            object.animation_data is not None
+            and object.animation_data.action is not None
+        )
+    except ReferenceError:
+        # the object was deleted
+        return False
 
 
 class FCurveIndexEnum(IntEnum):
@@ -34,41 +45,13 @@ class FCurveIndexEnum(IntEnum):
         return value
 
 
-class ActionRepositoryProtocol(Protocol):
-    take_idx: int
+class ActionRepository:
+    take_idx: int = 1
 
     fcurves: dict[Object, dict[PoseBone, dict[FCurveIndexEnum, FCurve]]] = {}
+    # a rigid body object's location and rotation F-curves
+    object_fcurves: dict[Object, list[FCurve]] = {}
 
-    @classmethod
-    def get_action_name(cls) -> str:
-        raise NotImplementedError()
-
-    @classmethod
-    def set_take_idx(cls) -> bool:
-        raise NotImplementedError()
-
-    @classmethod
-    def cache_fcurves(cls, objects: list[Object]):
-        raise NotImplementedError()
-
-    @classmethod
-    def assign_action(cls, object: Object):
-        raise NotImplementedError()
-
-    @classmethod
-    def get_fcurves(cls, object: Object) -> ActionFCurves:
-        raise NotImplementedError()
-
-    @classmethod
-    def keyframe_insert(
-        cls,
-        object: Object,
-        frame_num: int,
-    ):
-        raise NotImplementedError()
-
-
-class ActionRepositoryBase(ActionRepositoryProtocol):
     @classmethod
     def get_action_name(cls) -> str:
         return f"Take{cls.take_idx}"
@@ -94,40 +77,31 @@ class ActionRepositoryBase(ActionRepositoryProtocol):
     def cache_fcurves(cls, objects: list[Object]):
 
         cls.fcurves = {}
+        # rigid body F-curves are cached again per recording
+        cls.object_fcurves = {}
         for object in objects:
-            cls.assign_action(object)
+            cls.cache_skeleton_fcurves(object)
 
-            fcurves = cls.get_fcurves(object=object)
+    @classmethod
+    def cache_skeleton_fcurves(cls, object: Object) -> dict:
+        """Finds or creates an armature's bone F-curves and caches them."""
+        cls.assign_action(object)
 
-            pose_bone_to_fcurves: dict[PoseBone, dict[FCurveIndexEnum, FCurve]] = {}
-            for pose_bone in object.pose.bones:
-                pose_bone_fcurves: dict[FCurveIndexEnum, FCurve] = {}
-                if pose_bone.parent is not None and pose_bone.parent.parent is None:
-                    data_path = f'pose.bones["{pose_bone.name}"].location'
-                    for fcurve_index_enum in [
-                        FCurveIndexEnum.LOCATION_X,
-                        FCurveIndexEnum.LOCATION_Y,
-                        FCurveIndexEnum.LOCATION_Z,
-                    ]:
-                        index = fcurve_index_enum - FCurveIndexEnum.LOCATION_X
-                        fcurve = fcurves.find(
-                            data_path=data_path,
-                            index=index,
-                        )
-                        if fcurve is None:
-                            fcurve = fcurves.new(
-                                data_path=data_path,
-                                index=index,
-                            )
-                        pose_bone_fcurves[fcurve_index_enum] = fcurve
-                data_path = f'pose.bones["{pose_bone.name}"].rotation_quaternion'
+        fcurves = cls.get_fcurves(object=object)
+
+        pose_bone_to_fcurves: dict[PoseBone, dict[FCurveIndexEnum, FCurve]] = {}
+        for pose_bone in object.pose.bones:
+            pose_bone_fcurves: dict[FCurveIndexEnum, FCurve] = {}
+            # escape the bone name to ensure valid data paths are made
+            bone_name = bpy.utils.escape_identifier(pose_bone.name)
+            if pose_bone.parent is not None and pose_bone.parent.parent is None:
+                data_path = f'pose.bones["{bone_name}"].location'
                 for fcurve_index_enum in [
-                    FCurveIndexEnum.QUATERNION_ROTATION_W,
-                    FCurveIndexEnum.QUATERNION_ROTATION_X,
-                    FCurveIndexEnum.QUATERNION_ROTATION_Y,
-                    FCurveIndexEnum.QUATERNION_ROTATION_Z,
+                    FCurveIndexEnum.LOCATION_X,
+                    FCurveIndexEnum.LOCATION_Y,
+                    FCurveIndexEnum.LOCATION_Z,
                 ]:
-                    index = fcurve_index_enum
+                    index = fcurve_index_enum - FCurveIndexEnum.LOCATION_X
                     fcurve = fcurves.find(
                         data_path=data_path,
                         index=index,
@@ -138,8 +112,27 @@ class ActionRepositoryBase(ActionRepositoryProtocol):
                             index=index,
                         )
                     pose_bone_fcurves[fcurve_index_enum] = fcurve
-                pose_bone_to_fcurves[pose_bone] = pose_bone_fcurves
-            cls.fcurves[object] = pose_bone_to_fcurves
+            data_path = f'pose.bones["{bone_name}"].rotation_quaternion'
+            for fcurve_index_enum in [
+                FCurveIndexEnum.QUATERNION_ROTATION_W,
+                FCurveIndexEnum.QUATERNION_ROTATION_X,
+                FCurveIndexEnum.QUATERNION_ROTATION_Y,
+                FCurveIndexEnum.QUATERNION_ROTATION_Z,
+            ]:
+                index = fcurve_index_enum
+                fcurve = fcurves.find(
+                    data_path=data_path,
+                    index=index,
+                )
+                if fcurve is None:
+                    fcurve = fcurves.new(
+                        data_path=data_path,
+                        index=index,
+                    )
+                pose_bone_fcurves[fcurve_index_enum] = fcurve
+            pose_bone_to_fcurves[pose_bone] = pose_bone_fcurves
+        cls.fcurves[object] = pose_bone_to_fcurves
+        return pose_bone_to_fcurves
 
     @classmethod
     def keyframe_insert(
@@ -147,7 +140,10 @@ class ActionRepositoryBase(ActionRepositoryProtocol):
         object: Object,
         frame_num: int,
     ):
-        pose_bone_to_fcurves = cls.fcurves[object]
+        pose_bone_to_fcurves = cls.fcurves.get(object)
+        if pose_bone_to_fcurves is None:
+            # caches an armature assigned mid-recording
+            pose_bone_to_fcurves = cls.cache_skeleton_fcurves(object)
 
         for pose_bone in (
             pose_bone for pose_bone in object.pose.bones if pose_bone.parent is not None
@@ -177,13 +173,40 @@ class ActionRepositoryBase(ActionRepositoryProtocol):
                     frame=frame_num,
                     value=value,
                     options={"FAST"},
-                ),
+                )
 
+    @classmethod
+    def object_keyframe_insert(cls, object: Object, frame_num: int):
+        """Keys a rigid body object's location and rotation
+        with FAST inserts into cached F-curves."""
+        fcurves = cls.object_fcurves.get(object)
+        if fcurves is None:
+            cls.assign_action(object)
+            channel_fcurves = cls.get_fcurves(object=object)
+            fcurves = []
+            for data_path, count in (("location", 3), ("rotation_quaternion", 4)):
+                for index in range(count):
+                    fcurve = channel_fcurves.find(data_path=data_path, index=index)
+                    if fcurve is None:
+                        fcurve = channel_fcurves.new(data_path=data_path, index=index)
+                    fcurves.append(fcurve)
+            cls.object_fcurves[object] = fcurves
+        values = (*object.location, *object.rotation_quaternion)
+        for fcurve, value in zip(fcurves, values):
+            fcurve.keyframe_points.insert(
+                frame=frame_num, value=value, options={"FAST"}
+            )
 
-class ActionRepositoryWithSlot(ActionRepositoryBase):
-    take_idx: int = 1
-
-    fcurves: dict[Object, dict[PoseBone, dict[FCurveIndexEnum, FCurve]]] = {}
+    @classmethod
+    def update_fcurves(cls):
+        """Calls update() on fcurves once FAST inserting is done."""
+        for pose_bone_to_fcurves in cls.fcurves.values():
+            for fcurves in pose_bone_to_fcurves.values():
+                for fcurve in fcurves.values():
+                    fcurve.update()
+        for fcurves in cls.object_fcurves.values():
+            for fcurve in fcurves:
+                fcurve.update()
 
     @classmethod
     def get_fcurves(cls, object: Object) -> ActionFCurves:
@@ -231,35 +254,3 @@ class ActionRepositoryWithSlot(ActionRepositoryBase):
                 )
 
             object.animation_data.action_slot = action_slot
-
-
-class ActionRepositoryWithoutSlot(ActionRepositoryBase):
-    take_idx: int = 1
-
-    fcurves: dict[Object, dict[PoseBone, dict[FCurveIndexEnum, FCurve]]] = {}
-
-    @classmethod
-    def get_fcurves(cls, object: Object) -> ActionFCurves:
-        return object.animation_data.action.fcurves
-
-    @classmethod
-    def assign_action(cls, object: Object):
-        action_name = f"{object.name}.{ActionRepository.get_action_name()}"
-        if not object.animation_data:
-            object.animation_data_create()
-        if (
-            not object.animation_data.action
-            or object.animation_data.action.name != action_name
-        ):
-            action = bpy.data.actions.get(action_name)
-            if action is None:
-                action = bpy.data.actions.new(action_name)
-                action.use_fake_user = True
-            object.animation_data.action = action
-
-
-if bpy.app.version >= (4, 4, 0):
-    # ActionSlot is available after blender v4.4.0
-    ActionRepository: ActionRepositoryProtocol = ActionRepositoryWithSlot
-else:
-    ActionRepository: ActionRepositoryProtocol = ActionRepositoryWithoutSlot

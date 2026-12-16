@@ -1,100 +1,55 @@
-import bpy
-from bpy.props import (
-    BoolProperty,
-    EnumProperty,
-    FloatProperty,
-    IntProperty,
-    StringProperty,
-)
+from bpy.props import BoolProperty, EnumProperty, StringProperty
 from bpy.types import PropertyGroup
-
 from .plugin_operators import ConnectOperator
 from .repository.skeleton import SkeletonRepository
 
 
-def get_rb_id_names(self, context):
-    enum_items = [("None", "None", "None")]
+# latest dropdown items for each kind of asset ("rb_desc", "ske_desc").
+_enum_items = {}
+
+
+# each dropdown item gets a fixed number.
+# an object assigned to a deleted asset shows a blank dropdown
+# until the asset comes back.
+def get_asset_enum_items(desc_key):
+    """Dropdown items for one kind of Motive asset, "rb_desc" or "ske_desc"."""
+    enum_items = [("None", "None", "None", 0)]
 
     existing_connection = ConnectOperator.connection_setup
     if existing_connection.assets_motive:
-        rb_dict = existing_connection.assets_motive["rb_desc"]
-        for id, name in rb_dict.items():
-            id = str(id)
-            word = id + ": " + name["name"]
-            enum_items.append((id, word, word))  # (identifier, name, description)
+        asset_dict = existing_connection.assets_motive[desc_key]
+        for id, name in asset_dict.items():
+            word = str(id) + ": " + name["name"]
+            # (identifier, name, description, number)
+            enum_items.append((str(id), word, word, id + 1))
 
+    # keeps the list referenced until the next call
+    _enum_items[desc_key] = enum_items
     return enum_items
+
+
+def get_rb_id_names(self, context):
+    return get_asset_enum_items("rb_desc")
 
 
 def update_rb_list(self, context):
-    m_id = self.rigid_bodies
-    current_obj = bpy.data.objects[self.obj_name]
-    b_obj_id = current_obj.id_data.session_uid
+    obj = self.id_data
     existing_conn = ConnectOperator.connection_setup
 
-    if m_id != "None":
-        m_id = int(m_id)
-        if "rigid_body" in existing_conn.assets_blender:
-            existing_conn.assets_blender["rigid_body"][m_id] = {"b_ID": b_obj_id}
-        else:
-            existing_conn.assets_blender["rigid_body"] = {}
-            existing_conn.assets_blender["rigid_body"][m_id] = {"b_ID": b_obj_id}
-        # existing_conn.rev_assets_blender[b_obj_id] = {'obj': current_obj, 'm_ID': m_id, \
-        #                                                      'asset_type': 'rigid_body'}
-        existing_conn.rev_assets_blender[b_obj_id]["m_ID"] = m_id
-    else:
-        rev_m_id = existing_conn.rev_assets_blender[b_obj_id]["m_ID"]
-        if rev_m_id != "None":
-            del existing_conn.assets_blender["rigid_body"][rev_m_id]
-            existing_conn.rev_assets_blender[b_obj_id]["m_ID"] = "None"
-    # print("assets_blender: ", existing_conn.assets_blender)
-    # print("rev_assets_blender: ", existing_conn.rev_assets_blender)
+    # move the object from the rigid body it followed to the new one
+    existing_conn.unassign_rigid_body(obj)
+    if self.rigid_bodies != "None":
+        existing_conn.assign_rigid_body(obj, int(self.rigid_bodies))
 
 
 def get_skeleton_id_names(self, context):
-    enum_items = [("None", "None", "None")]
-
-    existing_connection = ConnectOperator.connection_setup
-    if existing_connection.assets_motive:
-        ske_dict = existing_connection.assets_motive["ske_desc"]
-        for id, name in ske_dict.items():
-            id = str(id)
-            word = id + ": " + name["name"]
-            enum_items.append((id, word, word))  # (identifier, name, description)
-
-    return enum_items
+    return get_asset_enum_items("ske_desc")
 
 
 def update_skeleton_list(self, context):
-    m_id = self.skeletons
-    current_obj = bpy.data.objects[self.obj_name]
-    SkeletonRepository.update_render_object(skeleton_id=m_id, object=current_obj)
-
-
-def create_ble_ske_mapping(m_id, b_id, m_data_dict, b_obj):
-    ske_rb_map = {}
-    obj = b_obj
-
-    if obj.type == "ARMATURE":
-        armature = obj.data
-
-        ske_rb_map["m_to_b"] = {}
-        ske_rb_map["b_to_m"] = {}
-        ske_rb_map["b_to_m_pos"] = {}  # added
-
-        for bone in armature.bones:
-            if bone.name in m_data_dict["ske_desc"][m_id]["rb_name"]:
-                m_rb_id = m_data_dict["ske_desc"][m_id]["rb_name"][bone.name]["id"]
-                m_rb_pos = m_data_dict["ske_desc"][m_id]["rb_name"][bone.name]["pos"]
-                ske_rb_map["m_to_b"][m_rb_id] = bone.name
-                ske_rb_map["b_to_m"][bone.name] = m_rb_id
-                ske_rb_map["b_to_m_pos"][bone.name] = m_rb_pos  # added
-            else:
-                print(bone.name, " not in Motive Skeleton.")
-
-        # print("m_to_b", ske_rb_map['m_to_b'])
-        # print("b_to_m", ske_rb_map['b_to_m'])
-    return ske_rb_map
+    SkeletonRepository.update_render_object(
+        skeleton_id=self.skeletons, object=self.id_data
+    )
 
 
 class CustomObjectProperties(PropertyGroup):
@@ -114,8 +69,6 @@ class CustomObjectProperties(PropertyGroup):
         options={"SKIP_SAVE"},
     )
 
-    obj_name: StringProperty(default="", options={"SKIP_SAVE"})
-
 
 class CustomSceneProperties(PropertyGroup):
     server_address: StringProperty(
@@ -126,4 +79,19 @@ class CustomSceneProperties(PropertyGroup):
         name="Client IP", description="IP of Blender", default="127.0.0.1"
     )
 
-    custom_recording: BoolProperty(name="Record Frame Range", default=False)
+    custom_recording: BoolProperty(
+        name="Record Frame Range",
+        description="Only key frames inside the scene's start and end frames",
+        default=False,
+    )
+
+    # record on the scene's clock. off by default.
+    resample_recording: BoolProperty(
+        name="Resample to Scene Frame Rate",
+        description=(
+            "When disabled, every Motive frame becomes its own frame. "
+            "When enabled, recording generates keys at the scene's frame rate "
+            "so recordings play back at real speed."
+        ),
+        default=False,
+    )

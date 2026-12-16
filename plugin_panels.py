@@ -1,13 +1,9 @@
-import bpy
-
-# from .plugin_skeletons import skeletonDict
 from bpy.types import Panel
-
 from . import plugin_operators
 from .icon_viewer import IconsLoader
-from .plugin_operators import ConnectOperator
-from .plugin_skeletons import MotiveArmatureOperator
+from .plugin_operators import ConnectOperator, MotiveArmatureOperator
 from .repository.action import ActionRepository
+from .repository.skeleton import SkeletonRepository
 
 
 class PluginMotive(Panel):
@@ -57,8 +53,6 @@ class Connection(Panel):
 
     def draw(self, context):
         layout = self.layout
-        Scene = context.scene
-        initprop = Scene.init_prop
 
         row = layout.row(align=True)
         if context.window_manager.connection_status:
@@ -110,7 +104,8 @@ class Connection(Panel):
             )
 
             row = layout.row(align=True)
-            if context.window_manager.start_status:
+            receiving = context.window_manager.start_status
+            if receiving and not ConnectOperator.connection_setup.hold_recorded:
                 row.label(
                     text="Receiving", icon_value=IconsLoader.get_icon("Checkmark")
                 )
@@ -125,6 +120,11 @@ class Connection(Panel):
                     text=plugin_operators.StartOperator.bl_label,
                     icon_value=IconsLoader.get_icon("Awaiting"),
                 )
+                # explain the pause only while playback is what's blocking it
+                if receiving and plugin_operators.timeline_playing():
+                    box = layout.box()
+                    box.label(text="Playing back the recording.", icon="INFO")
+                    box.label(text="Start Receiver stops playback.")
 
         else:
             layout.operator(
@@ -145,14 +145,12 @@ class Recorder(Panel):
 
     def draw(self, context):
         layout = self.layout
-        Scene = context.scene
-        initprop = Scene.init_prop
+        initprop = context.scene.init_prop
+        wm = context.window_manager
 
         row = layout.row(align=True)
-        if context.window_manager.connection_status:
-            # no definite keyframes
-            row.enabled = not initprop.custom_recording
-            if context.window_manager.record2_status:
+        if wm.connection_status:
+            if wm.record_status:
                 row.operator(
                     plugin_operators.StopRecordOperator.bl_idname,
                     text=plugin_operators.StopRecordOperator.bl_label,
@@ -165,30 +163,17 @@ class Recorder(Panel):
                     icon_value=IconsLoader.get_icon("Record"),
                 )
 
-            row = layout.row(align=True)
-            row.prop(initprop, "custom_recording")
+            col = layout.column(align=True)
+            # both checkboxes read when recording starts
+            # and are locked while recording
+            col.enabled = not wm.record_status
+            col.prop(initprop, "resample_recording")
+            col.prop(initprop, "custom_recording")
 
-            # selective keyframes
             row = layout.row(align=True)
-            row.enabled = initprop.custom_recording
-            row.operator(
-                plugin_operators.StartEndFrameOperator.bl_idname,
-                text="Select Frame Range",
-            )
-            row = layout.row(align=True)
-            row.enabled = initprop.custom_recording
-            if context.window_manager.record1_status:
-                row.operator(
-                    plugin_operators.StopFrameRecordOperator.bl_idname,
-                    text=plugin_operators.StopRecordOperator.bl_label,
-                    icon_value=IconsLoader.get_icon("RecordStop"),
-                )
-            else:
-                row.operator(
-                    plugin_operators.StartFrameRecordOperator.bl_idname,
-                    text=plugin_operators.StartRecordOperator.bl_label,
-                    icon_value=IconsLoader.get_icon("Record"),
-                )
+            row.enabled = initprop.custom_recording and not wm.record_status
+            row.prop(context.scene, "frame_start", text="Start")
+            row.prop(context.scene, "frame_end", text="End")
 
             layout.label(
                 text=f"Current Action Name: {ActionRepository.get_action_name()}"
@@ -220,14 +205,10 @@ class AssignObjects(Panel):
         layout.use_property_split = True
 
         existing_conn = plugin_operators.ConnectOperator.connection_setup
-        # bad_obj_types = ['CAMERA', 'LIGHT']
         if existing_conn.streaming_client:
-            # existing_conn.get_rigid_body_dict(context)
-            existing_conn.get_desc_dict(context)
-            # for obj in bpy.data.objects:
-            # if obj.type not in bad_obj_types:
-            if bpy.context.active_object.select_get():  # ==
-                obj = bpy.context.active_object
+            # uses the object the Properties editor shows
+            obj = context.object
+            if obj is not None:
                 objprop = obj.obj_prop
                 row = layout.row(align=True)
                 obj_name = obj.name
@@ -260,81 +241,47 @@ class AllocatedObjects(Panel):
     def poll(
         cls, context
     ):  # sub panel created only if there are assigned motive objects to show
-        d = plugin_operators.ConnectOperator.connection_setup.assets_blender
-        if d:
-            if ("rigid_body" in d and bool(d["rigid_body"])) or (
-                "skeleton" in d and bool(d["skeleton"])
-            ):
-                return True
+        conn = plugin_operators.ConnectOperator.connection_setup
+        return bool(conn.rigid_body_objects) or bool(
+            SkeletonRepository.get_render_skeletons()
+        )
 
     def draw(self, context):
         existing_conn = plugin_operators.ConnectOperator.connection_setup
         layout = self.layout
-        for key, val in existing_conn.assets_blender.items():  # assetType: m_ID: b_ID
-            for k, v in val.items():  # m_ID: b_ID
-                m_ID = k
-                b_ID = v["b_ID"]
-                b_obj_name = existing_conn.rev_assets_blender[v["b_ID"]]["obj"].name
-
+        # each rigid body can animate multiple objects
+        rb_desc = existing_conn.assets_motive.get("rb_desc", {})
+        for m_ID, objs in existing_conn.rigid_body_objects.items():
+            # assignments outlive an asset that was removed in Motive
+            m_obj_name = rb_desc.get(m_ID, {}).get("name", "(not in Motive)")
+            for obj in objs:
+                b_obj_name = obj.name
                 row = layout.row(align=True)
                 row.alert = True
+                row.label(
+                    text=b_obj_name + " : " + str(m_ID) + " : " + str(m_obj_name),
+                    icon="OUTLINER_DATA_MESH",
+                )
 
-                if key == "rigid_body":
-                    m_obj_name = existing_conn.assets_motive["rb_desc"][k]["name"]
-                    row.label(
-                        text=b_obj_name + " : " + str(m_ID) + " : " + str(m_obj_name),
-                        icon="OUTLINER_DATA_MESH",
-                    )
-
-                elif key == "skeleton":
-                    m_obj_name = existing_conn.assets_motive["ske_desc"][k]["name"]
-                    row.label(
-                        text=b_obj_name + " : " + str(m_ID) + " : " + str(m_obj_name),
-                        icon="OUTLINER_OB_ARMATURE",
-                    )
-
-
-class AllocatedArmatureBones(Panel):
-    bl_idname = "OBJECT_PT_allocated_arm_bones"
-    bl_label = "Motive: Skeleton Bones"
-    bl_space_type = "PROPERTIES"
-    bl_region_type = "WINDOW"
-    bl_context = "object"
-    bl_parent_id = "OBJECT_PT_allocated_objects"
-    bl_options = {"DEFAULT_CLOSED"}
-
-    @classmethod
-    def poll(
-        cls, context
-    ):  # sub panel created only if there are assigned skeleton bones to show
-        if (
-            "skeleton"
-            in plugin_operators.ConnectOperator.connection_setup.assets_blender
-        ):
-            if plugin_operators.ConnectOperator.connection_setup.assets_blender[
-                "skeleton"
-            ]:
-                return True
-        # return bool(plugin_operators.ConnectOperator.connection_setup.assets_blender['skeleton'])
-
-    def draw(self, context):
-        existing_conn = plugin_operators.ConnectOperator.connection_setup
-        layout = self.layout
-        for key, val in existing_conn.assets_blender[
-            "skeleton"
-        ].items():  # assetType: m_ID: b_ID
+        for obj, skeleton in SkeletonRepository.render_object_to_skeleton.items():
+            if skeleton is None:
+                continue
+            # skip armatures deleted since they were assigned
+            try:
+                b_obj_name = obj.name
+            except ReferenceError:
+                continue
+            skeleton = SkeletonRepository.skeletons.get(skeleton.skeleton_id, skeleton)
             row = layout.row(align=True)
             row.alert = True
-            row.label(text=existing_conn.assets_motive["ske_desc"][key]["name"] + ": ")
-            for k, v in val["ske_rb_map"]["b_to_m"].items():  # m_ID: b_ID
-                row = layout.row(align=True)
-                row.label(
-                    text=k
-                    + " : "
-                    + str(v)
-                    + " : "
-                    + existing_conn.assets_motive["ske_desc"][key]["rb_id"][v]["name"]
-                )
+            row.label(
+                text=b_obj_name
+                + " : "
+                + str(skeleton.skeleton_id)
+                + " : "
+                + skeleton.skeleton_name,
+                icon="OUTLINER_OB_ARMATURE",
+            )
 
 
 class Info(Panel):
@@ -354,6 +301,8 @@ class Info(Panel):
             text="OptiTrack Documentation", icon_value=IconsLoader.get_icon("Info")
         )
         row = layout.row(align=True)
-        
-        row.operator("wm.url_open", text = "Website").url = "https://optitrack.com"
-        row.operator("wm.url_open", text = "Documentation").url = "https://docs.optitrack.com/plugins/optitrack-blender-plugin/optitrack-blender-plugin"
+        row.operator("wm.url_open", text="Website").url = "https://optitrack.com"
+        row.operator("wm.url_open", text="Documentation").url = (
+            "https://docs.optitrack.com/plugins/optitrack-blender-plugin/"
+            "optitrack-blender-plugin"
+        )
