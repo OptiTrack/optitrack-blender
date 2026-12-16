@@ -78,6 +78,22 @@ class SkeletonData:
         )
         return new_skelenton_data
 
+    def layout(self) -> tuple:
+        """The skeleton's name and each bone's ID, name, parent and T-pose
+        position: everything the transform matrices are built from."""
+        return (
+            self.skeleton_name,
+            tuple(
+                (
+                    bone_id,
+                    bone.bone_name,
+                    bone.parent.bone_id if bone.parent is not None else None,
+                    tuple(bone.t_pose_head),
+                )
+                for bone_id, bone in sorted(self.bones.items())
+            ),
+        )
+
     def get_bone_by_id(self, bone_id: int) -> BoneData:
         return self.bones[bone_id]
 
@@ -222,6 +238,12 @@ class SkeletonRepository:
 
     @classmethod
     def append_skeleton(cls, skeleton: SkeletonData) -> None:
+        # keep the stored skeleton, and its transform matrices, when Motive
+        # resends the same one. Replacing it would rebuild the matrices
+        # from the timer, which switches modes on a temporary armature.
+        stored = cls.skeletons.get(skeleton.skeleton_id)
+        if stored is not None and stored.layout() == skeleton.layout():
+            return
         cls.skeletons = {**cls.skeletons, skeleton.skeleton_id: skeleton}
 
     @classmethod
