@@ -829,9 +829,7 @@ class NatNetClient:
 
         # Unpack assets
         for asset_num in range(0, asset_count):
-            rel_offset, asset = self.__unpack_asset(
-                data[offset:], major, minor, asset_num
-            )
+            rel_offset = self.__unpack_asset(data[offset:], major, minor, asset_num)
             offset += rel_offset
 
         return offset
@@ -873,6 +871,9 @@ class NatNetClient:
         # Force Plate data (version 2.9 and later)
         force_plate_count = 0
         if (major == 2 and minor >= 9) or major > 2:
+            force_plate_count = int.from_bytes(
+                data[offset : offset + 4], byteorder="little", signed=True
+            )
             offset += 4
 
             # get data size (4 bytes)
@@ -916,6 +917,9 @@ class NatNetClient:
         # Device data (version 2.11 and later)
         device_count = 0
         if (major == 2 and minor >= 11) or (major > 2):
+            device_count = int.from_bytes(
+                data[offset : offset + 4], byteorder="little", signed=True
+            )
             offset += 4
 
             # get data size (4 bytes)
@@ -948,6 +952,92 @@ class NatNetClient:
                     if n_frames_show < device_channel_frame_count:
                         pass
         return offset
+
+    def __unpack_imu_data(self, data, packet_size, major, minor):
+        """Unpacks IMU Data"""
+        imu_data = MoCapData.IMUData()
+        offset = 0
+        imu_count = 0
+        if (major == 4 and minor >= 5) or (major > 4):
+            imu_count = int.from_bytes(
+                data[offset : offset + 4], byteorder="little", signed=True
+            )
+            offset += 4
+            trace_mf(f"IMU Count: {imu_count:d}")
+
+            offset_tmp, unpackedDataSize = self.__unpack_data_size(
+                data[offset:], major, minor
+            )
+            offset += offset_tmp
+
+            for imu_num in range(0, imu_count):
+                imu_id = int.from_bytes(
+                    data[offset : offset + 4], byteorder="little", signed=True
+                )
+                offset += 4
+                trace_mf(f"ID: {imu_id:d}")
+                pos = Vector3.unpack(data[offset : offset + 12])
+                offset += 12
+                trace_mf(
+                    f"Position: [x: {pos[0]:3.2f}, y: {pos[1]:3.2f}, z: {pos[2]:3.2f}]"
+                )
+
+                rot = Quaternion.unpack(data[offset : offset + 16])
+                offset += 16
+                trace_mf(
+                    f"Rotation: [qx: {rot[0]:3.2f}, qy: {rot[1]:3.2f}, "
+                    f"qz: {rot[2]:3.2f}, qw: {rot[3]:3.2f}]"
+                )
+
+                params = int.from_bytes(
+                    data[offset : offset + 2], byteorder="little", signed=True
+                )
+                offset += 2
+                trace_mf(f"Params: {params:d}")
+
+                imu = MoCapData.IMU(imu_id, pos, rot, params)
+                imu_data.add_imu(imu)
+        return offset, imu_data
+
+    def __unpack_gpio_data(self, data, packet_size, major, minor):
+        """Unpacks GPIO Data"""
+        gpio_data = MoCapData.GPIOData()
+        offset = 0
+        gpio_count = 0
+        if (major == 4 and minor >= 5) or (major > 4):
+            gpio_count = int.from_bytes(
+                data[offset : offset + 4], byteorder="little", signed=True
+            )
+            offset += 4
+            trace_mf(f"GPIO Count: {gpio_count:d}")
+
+            # data size (4 bytes)
+            offset += 4
+            for gpio_num in range(0, gpio_count):
+                gpio_id = int.from_bytes(
+                    data[offset : offset + 4], byteorder="little", signed=True
+                )
+                offset += 4
+                trace_mf(f"ID: {gpio_id:d}")
+
+                gpio_port_count = int.from_bytes(
+                    data[offset : offset + 1], byteorder="little", signed=True
+                )
+                offset += 1
+                trace_mf(f"Port Count: {gpio_port_count:d}")
+
+                gpio_pin_list = []
+                for i in range(0, gpio_port_count):
+                    port_value = int.from_bytes(
+                        data[offset : offset + 2], byteorder="little", signed=True
+                    )
+                    offset += 2
+                    trace_mf(f"Port {i:d}: Value = {port_value:3.2f}")
+                    gpio_pin_list.append(port_value)
+
+                gpio = MoCapData.GPIO(gpio_id, gpio_port_count, gpio_pin_list)
+                gpio_data.add_gpio(gpio)
+        return offset, gpio_data
 
     def __unpack_frame_suffix_data(self, data, packet_size, major, minor):
         frame_suffix_data = MoCapData.FrameSuffixData()
@@ -1133,6 +1223,24 @@ class NatNetClient:
             data[offset:], (packet_size - offset), major, minor
         )
         offset += rel_offset
+
+        frame_suffix_size = 50
+
+        # IMU Data
+        if (packet_size - offset) - frame_suffix_size >= 8:
+            rel_offset, imu_data = self.__unpack_imu_data(
+                data[offset:], (packet_size - offset), major, minor
+            )
+            offset += rel_offset
+            mocap_data.set_imu_data(imu_data)
+
+        # GPIO Data
+        if (packet_size - offset) - frame_suffix_size >= 8:
+            rel_offset, gpio_data = self.__unpack_gpio_data(
+                data[offset:], (packet_size - offset), major, minor
+            )
+            offset += rel_offset
+            mocap_data.set_gpio_data(gpio_data)
 
         # Frame Suffix Data
         rel_offset, frame_suffix_data = self.__unpack_frame_suffix_data(
@@ -1728,6 +1836,95 @@ class NatNetClient:
         )
         return offset, asset_desc
 
+    def __unpack_imu_description(self, data, major, minor):
+        """Unpack IMU descriptions"""
+        offset = 0
+
+        # Name
+        name, separator, remainder = bytes(data[offset:]).partition(b"\0")
+        offset += len(name) + 1
+        name = name.decode("utf-8")
+        trace_dd(f"\tName      : {name}")
+
+        # ID
+        imuID = int.from_bytes(
+            data[offset : offset + 4], byteorder="little", signed=True
+        )
+        offset += 4
+        trace_dd(f"\tID        : {imuID}")
+
+        # Sensor Fused
+        sensorFused = int.from_bytes(
+            data[offset : offset + 1], byteorder="little", signed=True
+        )
+        offset += 1
+        trace_dd(f"\tSensor Fused: {sensorFused}")
+
+        # Rigid Body ID
+        rbID = int.from_bytes(
+            data[offset : offset + 4], byteorder="little", signed=True
+        )
+        offset += 4
+        trace_dd(f"\tRigid Body ID: {rbID}")
+
+        imu_desc = DataDescriptions.IMUDescription(name, imuID, sensorFused, rbID)
+        return offset, imu_desc
+
+    def __unpack_gpio_description(self, data, major, minor):
+        offset = 0
+
+        # Name
+        name, separator, remainder = bytes(data[offset:]).partition(b"\0")
+        offset += len(name) + 1
+        name = name.decode("utf-8")
+        trace_dd(f"\tName      : {name}")
+
+        # ID
+        gpioID = int.from_bytes(
+            data[offset : offset + 4], byteorder="little", signed=True
+        )
+        offset += 4
+        trace_dd(f"\tID        : {gpioID}")
+
+        # Ports
+        portCount = int.from_bytes(
+            data[offset : offset + 1], byteorder="little", signed=True
+        )
+        offset += 1
+        trace_dd(f"\tPort Count        : {portCount} ")
+
+        portArray = []
+        for port in range(portCount):
+            port_name, separator, remainder = bytes(data[offset:]).partition(b"\0")
+            offset += len(port_name) + 1
+            portArray.append(port_name)
+            trace_dd(f"\tGPIO Port Name {port}: {port_name.decode('utf-8')}")
+
+        gpio_desc = DataDescriptions.GPIODescription(name, gpioID, portArray)
+        return offset, gpio_desc
+
+    def __unpack_anchor_description(self, data, major, minor):
+        offset = 0
+        # Name
+        name, separator, remainder = bytes(data[offset:]).partition(b"\0")
+        offset += len(name) + 1
+        name = name.decode("utf-8")
+        trace_dd(f"\tName      : {name}")
+
+        # Position
+        pos = Vector3.unpack(data[offset : offset + 12])
+        offset += 12
+        trace_dd(f"\tPosition   : [{pos[0]:3.2f}, {pos[1]:3.2f}, {pos[2]:3.2f}]")
+
+        # ID
+        anchorID = int.from_bytes(
+            data[offset : offset + 4], byteorder="little", signed=True
+        )
+        offset += 4
+        trace_dd(f"\tID        : {anchorID}")
+        anchor_desc = DataDescriptions.AnchorDescription(name, pos, anchorID)
+        return offset, anchor_desc
+
     # Unpack a data description packet
     def __unpack_data_descriptions(self, data: bytes, packet_size, major, minor):
         data_descs = DataDescriptions.DataDescriptions()
@@ -1785,6 +1982,21 @@ class NatNetClient:
                 offset_tmp, data_tmp = self.__unpack_asset_description(
                     data[offset:], major, minor
                 )
+            elif data_type == 7:
+                trace_dd("Type: 7 IMU")
+                offset_tmp, data_tmp = self.__unpack_imu_description(
+                    data[offset:], major, minor
+                )
+            elif data_type == 8:
+                trace_dd("Type: 8 GPIO")
+                offset_tmp, data_tmp = self.__unpack_gpio_description(
+                    data[offset:], major, minor
+                )
+            elif data_type == 9:
+                trace_dd("Type: 9 Anchor")
+                offset_tmp, data_tmp = self.__unpack_anchor_description(
+                    data[offset:], major, minor
+                )
             else:
                 print("Type: Unknown " + str(data_type))
                 print("ERROR: Type decode failure")
@@ -1793,7 +2005,7 @@ class NatNetClient:
                 )
                 print("\t " + str(offset) + " bytes processed of " + str(packet_size))
                 print("\tPACKET DECODE STOPPED")
-                return offset
+                return offset, data_descs
             offset += offset_tmp
             data_descs.add_data(data_tmp)
             trace_dd("\t" + str(i + 1) + " datasets processed of " + str(dataset_count))
@@ -2216,7 +2428,7 @@ class NatNetClient:
         elif command == self.NAT_REQUEST:
             packet_size = len(command_str) + 1
         elif command == self.NAT_CONNECT:
-            tmp_version = [4, 1, 0, 0]
+            tmp_version = [4, 5, 0, 0]
             # print("NAT_CONNECT to Motive with %d %d %d %d\n"%(
             #     tmp_version[0],
             #     tmp_version[1],

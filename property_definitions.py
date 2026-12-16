@@ -12,16 +12,19 @@ from .plugin_operators import ConnectOperator
 from .repository.skeleton import SkeletonRepository
 
 
+# each dropdown item gets a fixed number.
+# an object assigned to a deleted asset shows a blank dropdown
+# until the asset comes back.
 def get_rb_id_names(self, context):
-    enum_items = [("None", "None", "None")]
+    enum_items = [("None", "None", "None", 0)]
 
     existing_connection = ConnectOperator.connection_setup
     if existing_connection.assets_motive:
         rb_dict = existing_connection.assets_motive["rb_desc"]
         for id, name in rb_dict.items():
-            id = str(id)
-            word = id + ": " + name["name"]
-            enum_items.append((id, word, word))  # (identifier, name, description)
+            word = str(id) + ": " + name["name"]
+            # (identifier, name, description, number)
+            enum_items.append((str(id), word, word, id + 1))
 
     return enum_items
 
@@ -52,15 +55,15 @@ def update_rb_list(self, context):
 
 
 def get_skeleton_id_names(self, context):
-    enum_items = [("None", "None", "None")]
+    enum_items = [("None", "None", "None", 0)]
 
     existing_connection = ConnectOperator.connection_setup
     if existing_connection.assets_motive:
         ske_dict = existing_connection.assets_motive["ske_desc"]
         for id, name in ske_dict.items():
-            id = str(id)
-            word = id + ": " + name["name"]
-            enum_items.append((id, word, word))  # (identifier, name, description)
+            word = str(id) + ": " + name["name"]
+            # (identifier, name, description, number)
+            enum_items.append((str(id), word, word, id + 1))
 
     return enum_items
 

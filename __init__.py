@@ -78,7 +78,6 @@ def register():
         type=property_definitions.CustomObjectProperties
     )
     bpy.app.handlers.depsgraph_update_post.append(app_handlers.object_handler)
-    bpy.app.handlers.depsgraph_update_pre.append(app_handlers.model_change_handler)
     bpy.app.handlers.load_post.append(app_handlers.load_handler)
 
     repository.register()
@@ -96,8 +95,6 @@ def unregister():
 
     if app_handlers.object_handler in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.remove(app_handlers.object_handler)
-    if app_handlers.model_change_handler in bpy.app.handlers.depsgraph_update_pre:
-        bpy.app.handlers.depsgraph_update_pre.remove(app_handlers.model_change_handler)
 
     bpy.app.handlers.load_post.remove(app_handlers.load_handler)
 

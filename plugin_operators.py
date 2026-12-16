@@ -117,12 +117,12 @@ class ConnectionSetup:
             # Update start state
             context.window_manager.start_status = True
 
-    def get_desc_dict(self, context):  # array of all rigid bodies in the .tak
-        if self.streaming_client.desc_dict != self.assets_motive:
-            for k, v in self.rev_assets_blender.items():
-                v["m_ID"] = "None"
-            self.assets_blender = {}
-            # print(self.assets_blender, self.rev_assets_blender)
+    def get_desc_dict(self, context):
+        '''Array of all rigid bodies in the .tak file.
+        Keep the rigid body assignments when Motive's asset list changes.
+        Assignments are keyed by Motive ID, so an asset deleted in Motive
+        stops sending data, and its object picks up again if the asset
+        comes back with the same ID.'''
         self.assets_motive = self.streaming_client.desc_dict
 
     def request_data_descriptions(self, s_client, context):
@@ -194,6 +194,10 @@ class ConnectionSetup:
         return rot_transform
 
     def receive_data_frame(self, data_dict):
+        # when the models changed flag changes, request new asset descriptions.
+        # the flag starts as None, so the first frame also requests them.
+        if data_dict["tracked_models_changed"] != self.indicate_model_changed:
+            self.streaming_client.send_modeldef_command()
         self.indicate_model_changed = data_dict["tracked_models_changed"]
         self.indicate_motive_edit = data_dict["edit_mode"]
         frame_num = data_dict["frame_number"]
@@ -216,7 +220,10 @@ class ConnectionSetup:
                 values.append(value)
 
         for skeleton_id, frame_data in data_dict["ske_data"].items():
-            skeleton_data = SkeletonRepository.get_by_id(skeleton_id=skeleton_id)
+            # skip a skeleton whose description hasn't arrived yet
+            skeleton_data = SkeletonRepository.skeletons.get(skeleton_id)
+            if skeleton_data is None:
+                continue
             frame_data = skeleton_data.create_frame_data(data=frame_data)
             values.append(
                 (skeleton_id, skeleton_data, None, frame_num, "skeleton", frame_data)
@@ -553,12 +560,8 @@ class RefreshAssetsOperator(Operator):
     bl_label = "Refresh Assets"
 
     def execute(self, context):
-        SkeletonRepository.clear()
-
         existing_conn = ConnectOperator.connection_setup
         existing_conn.request_data_descriptions(existing_conn.streaming_client, context)
-        if context.window_manager.start_status:
-            existing_conn.pause_button_clicked(context)
 
         return {"FINISHED"}
 

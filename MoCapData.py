@@ -826,6 +826,84 @@ class DeviceData:
         return out_str
 
 
+class IMU:
+    def __init__(self, imu_id, pos, rot, params=[]):
+        self.id = imu_id
+        self.pos = pos
+        self.rot = rot
+        self.params = params
+
+    def get_as_string(self, tab_str="  ", level=0):
+        """Gets IMU as String"""
+        out_tab_str = get_tab_str(tab_str, level)
+        out_str = ""
+        out_str += f"{out_tab_str}ID: {self.id}\n"
+        out_str += (
+            f"{out_tab_str}Position: [x:{self.pos[0]:3.1f}, "
+            f"y:{self.pos[1]:3.1f}, z:{self.pos[2]:3.1f}]\n"
+        )
+        out_str += (
+            f"{out_tab_str}Rotation: [qx:{self.rot[0]:3.2f}, qy:{self.rot[1]:3.2f}, "
+            f"qz:{self.rot[2]:3.2f}, qw:{self.rot[3]:3.2f}]\n"
+        )
+        out_str += f"{out_tab_str}Params: {self.params}\n"
+        return out_str
+
+
+class IMUData:
+    def __init__(self):
+        self.imu_list = []
+
+    def add_imu(self, new_imu):
+        self.imu_list.append(copy.deepcopy(new_imu))
+
+    def get_imu_count(self) -> int:
+        return len(self.imu_list)
+
+    def get_as_string(self, tab_str="  ", level=0) -> str:
+        out_tab_str = get_tab_str(tab_str, level)
+        imu_count = self.get_imu_count()
+        out_str = f"{out_tab_str}IMU Count: {imu_count:3d}\n"
+        for imu_num in range(imu_count):
+            out_str += self.imu_list[imu_num].get_as_string(tab_str, level + 2)
+        return out_str
+
+
+class GPIO:
+    def __init__(self, gpio_id, gpio_pin_count, gpio_pin_list):
+        self.gpio_id = gpio_id
+        self.port_count = gpio_pin_count
+        self.gpio_pin_list = gpio_pin_list
+
+    def get_as_string(self, tab_str="  ", level=0):
+        """Gets GPIO Data as a String"""
+        out_tab_str = get_tab_str(tab_str, level)
+        out_str = f"{out_tab_str}GPIO ID:  {self.gpio_id}\n"
+        out_str += f"{out_tab_str}Ports:  {self.port_count:3d}\n"
+        for i, port_val in enumerate(self.gpio_pin_list):
+            out_str += f"{out_tab_str} Port {i}: Value = {port_val}\n"
+        return out_str
+
+
+class GPIOData:
+    def __init__(self):
+        self.gpio_list = []
+
+    def add_gpio(self, new_gpio):
+        self.gpio_list.append(copy.deepcopy(new_gpio))
+
+    def get_gpio_count(self) -> int:
+        return len(self.gpio_list)
+
+    def get_as_string(self, tab_str="  ", level=0) -> str:
+        out_tab_str = get_tab_str(tab_str, level)
+        gpio_count = self.get_gpio_count()
+        out_str = f"{out_tab_str}GPIO Count: {gpio_count}\n"
+        for gpio_num in range(gpio_count):
+            out_str += self.gpio_list[gpio_num].get_as_string(tab_str, level + 2)
+        return out_str
+
+
 class FrameSuffixData:
     def __init__(self):
         self.timecode = -1
@@ -896,6 +974,8 @@ class MoCapData:
         self.labeled_marker_data = None
         self.force_plate_data = None
         self.device_data = None
+        self.imu_data = None
+        self.gpio_data = None
         self.suffix_data = None
 
     def set_prefix_data(self, new_prefix_data):
@@ -924,6 +1004,12 @@ class MoCapData:
 
     def set_device_data(self, new_device_data):
         self.device_data = new_device_data
+
+    def set_imu_data(self, new_imu_data):
+        self.imu_data = new_imu_data
+
+    def set_gpio_data(self, new_gpio_data):
+        self.gpio_data = new_gpio_data
 
     def set_suffix_data(self, new_suffix_data):
         self.suffix_data = new_suffix_data
@@ -980,6 +1066,16 @@ class MoCapData:
             out_str += self.device_data.get_as_string(tab_str, level + 1)
         else:
             out_str += "%sNo Device Data Set\n" % (out_tab_str)
+
+        if not self.imu_data == None:
+            out_str += self.imu_data.get_as_string(tab_str, level + 1)
+        else:
+            out_str += "%sNo IMU Data Set\n" % (out_tab_str)
+
+        if not self.gpio_data == None:
+            out_str += self.gpio_data.get_as_string(tab_str, level + 1)
+        else:
+            out_str += "%sNo GPIO Data Set\n" % (out_tab_str)
 
         if not self.suffix_data == None:
             out_str += self.suffix_data.get_as_string(tab_str, level + 1)
