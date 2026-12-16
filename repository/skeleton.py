@@ -81,11 +81,6 @@ class SkeletonData:
     def get_bone_by_id(self, bone_id: int) -> BoneData:
         return self.bones[bone_id]
 
-    def bone_names(self) -> dict[int, str]:
-        """Builds a short summary of a skeleton's bones,
-        mapping each bone ID to its name."""
-        return {bone_id: bone.bone_name for bone_id, bone in self.bones.items()}
-
     def create_armature(
         self,
         is_create_armature: bool = True,
@@ -227,10 +222,6 @@ class SkeletonRepository:
 
     @classmethod
     def append_skeleton(cls, skeleton: SkeletonData) -> None:
-        # keep the stored skeleton when Motive resends the same one
-        stored = cls.skeletons.get(skeleton.skeleton_id)
-        if stored is not None and stored.bone_names() == skeleton.bone_names():
-            return
         cls.skeletons = {**cls.skeletons, skeleton.skeleton_id: skeleton}
 
     @classmethod
@@ -288,12 +279,18 @@ class SkeletonRepository:
         keyframe_num: Optional[int] = None,
         skip_recorded: bool = False,
     ):
+        # sets up the matrices of a skeleton that arrived/changed after Start Receiver
+        if target_skeleton_data.bones[0].transform_matrix is None:
+            cls.set_transform_matrix()
         for object, skeleton_data in cls.render_object_to_skeleton.items():
             # leave recorded armatures to the timeline while live view is held
             if skip_recorded and has_recording(object):
                 continue
-            if skeleton_data is target_skeleton_data:
-                skeleton_data.render_skeleton_and_insert_keyframe(
+            if (
+                skeleton_data is not None
+                and skeleton_data.skeleton_id == target_skeleton_data.skeleton_id
+            ):
+                target_skeleton_data.render_skeleton_and_insert_keyframe(
                     object=object,
                     keyframe_num=keyframe_num,
                     frame_data=frame_data,

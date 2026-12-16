@@ -130,12 +130,7 @@ class ConnectionSetup:
 
         # return an error message when the sockets didn't open
         # or when Motive didn't answer the connect request.
-        try:
-            self.is_running = self.streaming_client.run()
-        except OSError:
-            # A Client IP that isn't this computer's raises OSError
-            # while the multicast socket is set up.
-            self.is_running = False
+        self.is_running = self.streaming_client.run()
         if not self.is_running:
             return (
                 "Couldn't open a connection on Client IP "
@@ -178,9 +173,6 @@ class ConnectionSetup:
             context.window_manager.start_status = True
             # takes recorded objects back to live
             self.hold_recorded = False
-
-            # link objects whose dropdowns and links disagree
-            self.sync_links()
 
             # start the tick that applies frames.
             # persistent so a file load doesn't remove it,
@@ -253,30 +245,16 @@ class ConnectionSetup:
             SkeletonRepository.update_render_object(obj.obj_prop.skeletons, obj)
 
     def sync_links(self):
-        """Links every object to the Motive assets its dropdowns show.
-        A dropdown whose asset is missing from Motive's list reads as "",
-        and its object keeps the link it has."""
-        self.remove_deleted_objects()
-        # the rigid body each object follows now
-        current = {
-            obj: m_id for m_id, objs in self.rigid_body_objects.items() for obj in objs
-        }
+        """Links every object to the Motive assets its dropdowns show."""
         rb_objects = {}
-        armatures = SkeletonRepository.render_object_to_skeleton
+        SkeletonRepository.render_object_to_skeleton = {}
         for obj in bpy.data.objects:
-            self.seen_objects.add(obj.session_uid)
             m_id = obj.obj_prop.rigid_bodies
             if m_id.isdigit():
                 m_id = int(m_id)
-            elif m_id == "None":
-                m_id = None
-            else:
-                m_id = current.get(obj)
-            if m_id is not None:
                 rb_objects[m_id] = rb_objects.get(m_id, frozenset()) | {obj}
-            skeleton_id = obj.obj_prop.skeletons if obj.type == "ARMATURE" else ""
-            if skeleton_id or (obj.type == "ARMATURE" and obj not in armatures):
-                SkeletonRepository.update_render_object(skeleton_id, obj)
+            if obj.type == "ARMATURE":
+                SkeletonRepository.update_render_object(obj.obj_prop.skeletons, obj)
         # replaced in one step for the NatNet thread
         self.rigid_body_objects = rb_objects
 
@@ -575,9 +553,10 @@ class ConnectOperator(Operator):
 
             object_handler(context.scene)
         except Exception as e:
-            # stop the NatNet threads before dropping the client
-            if conn.streaming_client is not None and conn.is_running:
-                conn.streaming_client.shutdown()
+            client = conn.streaming_client
+            # stops the NatNet threads
+            if client is not None and client.command_thread is not None:
+                client.shutdown()
             conn.streaming_client = None
             context.window_manager.connection_status = False
             # reports the error and prints the traceback to the system console

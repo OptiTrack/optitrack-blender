@@ -271,6 +271,7 @@ class AllocatedObjects(Panel):
                 b_obj_name = obj.name
             except ReferenceError:
                 continue
+            skeleton = SkeletonRepository.skeletons.get(skeleton.skeleton_id, skeleton)
             row = layout.row(align=True)
             row.alert = True
             row.label(
