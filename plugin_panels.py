@@ -1,12 +1,33 @@
+# Implements the plugin's panels. They draw state and buttons, and change nothing.
+# - Motive tab in the 3D Viewport sidebar: Settings, Connection, Recorder, Info
+# - Motive: Assign Assets and Motive: Assets in Use in Properties -> Object
+
 from bpy.types import Panel
-from . import plugin_operators
+from .blender_utils import timeline_playing
+from .connection import natnet
 from .icon_viewer import IconsLoader
-from .plugin_operators import ConnectOperator, MotiveArmatureOperator
+from .plugin_operators import (
+    AddMotiveArmatureOperator,
+    NewActionOperator,
+    PauseReceiverOperator,
+    RefreshAssetsOperator,
+    StartConnectionOperator,
+    StartReceiverOperator,
+    StartRecordOperator,
+    StopConnectionOperator,
+    StopRecordOperator,
+)
+from .receiver import receiver
 from .repository.action import ActionRepository
+from .repository.rigid_body import RigidBodyRepository
 from .repository.skeleton import SkeletonRepository
 
+# 3D Viewport sidebar, Motive tab
 
-class PluginMotive(Panel):
+
+class MotivePanel(Panel):
+    """The Motive tab's top panel. The other sidebar panels sit inside it."""
+
     bl_idname = "VIEW3D_PT_plugin_motive"
     bl_label = "Optitrack"
     bl_space_type = "VIEW_3D"
@@ -14,13 +35,17 @@ class PluginMotive(Panel):
     bl_category = "Motive"
 
     def draw(self, context):
+        """Draws the plugin's title."""
         layout = self.layout
 
         row = layout.row(align=True)
         row.label(text="Motive Plugin", icon_value=IconsLoader.get_icon("Motive"))
 
 
-class InitialSettings(Panel):
+# TODO: rename or re-section this to introduce settings that aren't connection related
+class SettingsPanel(Panel):
+    """The connection settings containing the Server and Client IPs."""
+
     bl_idname = "VIEW3D_PT_initial_settings"
     bl_label = "Settings"
     bl_space_type = "VIEW_3D"
@@ -29,9 +54,9 @@ class InitialSettings(Panel):
     bl_parent_id = "VIEW3D_PT_plugin_motive"
 
     def draw(self, context):
+        """Draws the IP fields and a reminder to stream with Multicast."""
         layout = self.layout
-        Scene = context.scene
-        initprop = Scene.init_prop
+        initprop = context.scene.init_prop
 
         box = layout.box()
         box.prop(initprop, "server_address")
@@ -43,7 +68,9 @@ class InitialSettings(Panel):
         row.label(text="Multicast in Streaming Settings.")
 
 
-class Connection(Panel):
+class ConnectionPanel(Panel):
+    """Connecting, Motive's asset list, and receiving."""
+
     bl_idname = "VIEW3D_PT_connection"
     bl_label = "Connection"
     bl_space_type = "VIEW_3D"
@@ -52,20 +79,23 @@ class Connection(Panel):
     bl_parent_id = "VIEW3D_PT_plugin_motive"
 
     def draw(self, context):
+        """Disconnected draws Start Connection. Connected draws Stop Connection.
+        Motive's asset list, Refresh Assets, Add Motive Armature, and Start Receiver or
+        Pause items also included."""
         layout = self.layout
 
         row = layout.row(align=True)
         if context.window_manager.connection_status:
             row.operator(
-                plugin_operators.ResetOperator.bl_idname,
-                text=plugin_operators.ResetOperator.bl_label,
+                StopConnectionOperator.bl_idname,
+                text=StopConnectionOperator.bl_label,
                 icon_value=IconsLoader.get_icon("Stop"),
             )
 
             row = layout.row(align=True)
             row.label(text="Motive Assets (ID: Name)")
             row = layout.row(align=True)
-            obj_ls = ConnectOperator.connection_setup.streaming_client.desc_dict
+            obj_ls = natnet.assets
             if obj_ls:
                 box = layout.box()
                 for key, val in obj_ls.items():
@@ -90,51 +120,53 @@ class Connection(Panel):
 
             row = layout.row(align=True)
             row.operator(
-                plugin_operators.RefreshAssetsOperator.bl_idname,
-                text=plugin_operators.RefreshAssetsOperator.bl_label,
+                RefreshAssetsOperator.bl_idname,
+                text=RefreshAssetsOperator.bl_label,
                 icon_value=IconsLoader.get_icon("Refresh"),
             )
 
             layout.row().separator()
             row = layout.row(align=True)
             row.operator(
-                MotiveArmatureOperator.bl_idname,
-                text=MotiveArmatureOperator.bl_label,
+                AddMotiveArmatureOperator.bl_idname,
+                text=AddMotiveArmatureOperator.bl_label,
                 icon="OUTLINER_OB_ARMATURE",
             )
 
             row = layout.row(align=True)
             receiving = context.window_manager.start_status
-            if receiving and not ConnectOperator.connection_setup.hold_recorded:
+            if receiving and not receiver.hold_recorded:
                 row.label(
                     text="Receiving", icon_value=IconsLoader.get_icon("Checkmark")
                 )
                 row.operator(
-                    plugin_operators.PauseOperator.bl_idname,
-                    text=plugin_operators.PauseOperator.bl_label,
+                    PauseReceiverOperator.bl_idname,
+                    text=PauseReceiverOperator.bl_label,
                     icon_value=IconsLoader.get_icon("Pause"),
                 )
             else:
                 row.operator(
-                    plugin_operators.StartOperator.bl_idname,
-                    text=plugin_operators.StartOperator.bl_label,
+                    StartReceiverOperator.bl_idname,
+                    text=StartReceiverOperator.bl_label,
                     icon_value=IconsLoader.get_icon("Awaiting"),
                 )
                 # explain the pause only while playback is what's blocking it
-                if receiving and plugin_operators.timeline_playing():
+                if receiving and timeline_playing():
                     box = layout.box()
                     box.label(text="Playing back the recording.", icon="INFO")
                     box.label(text="Start Receiver stops playback.")
 
         else:
             layout.operator(
-                plugin_operators.ConnectOperator.bl_idname,
-                text=plugin_operators.ConnectOperator.bl_label,
+                StartConnectionOperator.bl_idname,
+                text=StartConnectionOperator.bl_label,
                 icon_value=IconsLoader.get_icon("Connect"),
             )
 
 
-class Recorder(Panel):
+class RecorderPanel(Panel):
+    """Recording controls inside the Connection panel."""
+
     bl_idname = "VIEW3D_PT_recorder"
     bl_label = "Recorder"
     bl_space_type = "VIEW_3D"
@@ -144,6 +176,8 @@ class Recorder(Panel):
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw(self, context):
+        """Draws Start Record or Stop, the recording options, the scene's frame range,
+        and the current take."""
         layout = self.layout
         initprop = context.scene.init_prop
         wm = context.window_manager
@@ -152,14 +186,14 @@ class Recorder(Panel):
         if wm.connection_status:
             if wm.record_status:
                 row.operator(
-                    plugin_operators.StopRecordOperator.bl_idname,
-                    text=plugin_operators.StopRecordOperator.bl_label,
+                    StopRecordOperator.bl_idname,
+                    text=StopRecordOperator.bl_label,
                     icon_value=IconsLoader.get_icon("RecordStop"),
                 )
             else:
                 row.operator(
-                    plugin_operators.StartRecordOperator.bl_idname,
-                    text=plugin_operators.StartRecordOperator.bl_label,
+                    StartRecordOperator.bl_idname,
+                    text=StartRecordOperator.bl_label,
                     icon_value=IconsLoader.get_icon("Record"),
                 )
 
@@ -180,15 +214,47 @@ class Recorder(Panel):
             )
             row = layout.row(align=True)
             row.operator(
-                plugin_operators.newActionOperator.bl_idname,
-                text=plugin_operators.newActionOperator.bl_label,
+                NewActionOperator.bl_idname,
+                text=NewActionOperator.bl_label,
             )
         else:
             row.label(text="Start the connection first")
 
 
-# Object Properties Pane
-class AssignObjects(Panel):
+class InfoPanel(Panel):
+    """Links to OptiTrack's website and the plugin's documentation."""
+
+    bl_idname = "VIEW3D_PT_info"
+    bl_label = "Info"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Motive"
+    bl_parent_id = "VIEW3D_PT_plugin_motive"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        """Draws links."""
+        layout = self.layout
+
+        row = layout.row(align=True)
+        row.label(
+            text="OptiTrack Documentation", icon_value=IconsLoader.get_icon("Info")
+        )
+        row = layout.row(align=True)
+        row.operator("wm.url_open", text="Website").url = "https://optitrack.com"
+        row.operator("wm.url_open", text="Documentation").url = (
+            "https://docs.optitrack.com/plugins/optitrack-blender-plugin/"
+            "optitrack-blender-plugin"
+        )
+
+
+# Object Properties
+# TODO: make a general OptiTrack/Motive panel and reorganize existing items into it
+# without the Motive prefix as new panel items are introduced
+
+class AssignAssetsPanel(Panel):
+    """Object Properties panel with the selected object's Motive dropdown."""
+
     bl_idname = "OBJECT_PT_assign_objects"
     bl_label = "Motive: Assign Assets"
     bl_space_type = "PROPERTIES"
@@ -197,6 +263,8 @@ class AssignObjects(Panel):
     bl_options = {"HEADER_LAYOUT_EXPAND"}
 
     def draw(self, context):
+        """Draws the Rigid Body dropdown for meshes, empties, and cameras.
+        Draws the Skeleton dropdown for armatures."""
         layout = self.layout
 
         row = layout.row(align=True)
@@ -204,8 +272,7 @@ class AssignObjects(Panel):
 
         layout.use_property_split = True
 
-        existing_conn = plugin_operators.ConnectOperator.connection_setup
-        if existing_conn.streaming_client:
+        if natnet.client:
             # uses the object the Properties editor shows
             obj = context.object
             if obj is not None:
@@ -228,7 +295,9 @@ class AssignObjects(Panel):
             row.label(text="Start the connection.")
 
 
-class AllocatedObjects(Panel):
+class AssetsInUsePanel(Panel):
+    """Lists every object that follows a Motive asset."""
+
     bl_idname = "OBJECT_PT_allocated_objects"
     bl_label = "Motive: Assets in Use"
     bl_space_type = "PROPERTIES"
@@ -238,20 +307,19 @@ class AllocatedObjects(Panel):
     bl_options = {"DEFAULT_CLOSED"}
 
     @classmethod
-    def poll(
-        cls, context
-    ):  # sub panel created only if there are assigned motive objects to show
-        conn = plugin_operators.ConnectOperator.connection_setup
-        return bool(conn.rigid_body_objects) or bool(
+    def poll(cls, context):
+        """Only shown when objects are assigned to Motive assets."""
+        return bool(RigidBodyRepository.objects) or bool(
             SkeletonRepository.get_render_skeletons()
         )
 
     def draw(self, context):
-        existing_conn = plugin_operators.ConnectOperator.connection_setup
+        """Draws one row per object containing its name, the asset's ID,
+        and it's Motive name."""
         layout = self.layout
         # each rigid body can animate multiple objects
-        rb_desc = existing_conn.assets_motive.get("rb_desc", {})
-        for m_ID, objs in existing_conn.rigid_body_objects.items():
+        rb_desc = natnet.assets.get("rb_desc", {})
+        for m_ID, objs in RigidBodyRepository.objects.items():
             # assignments outlive an asset that was removed in Motive
             m_obj_name = rb_desc.get(m_ID, {}).get("name", "(not in Motive)")
             for obj in objs:
@@ -282,27 +350,3 @@ class AllocatedObjects(Panel):
                 + skeleton.skeleton_name,
                 icon="OUTLINER_OB_ARMATURE",
             )
-
-
-class Info(Panel):
-    bl_idname = "VIEW3D_PT_info"
-    bl_label = "Info"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "UI"
-    bl_category = "Motive"
-    bl_parent_id = "VIEW3D_PT_plugin_motive"
-    bl_options = {"DEFAULT_CLOSED"}
-
-    def draw(self, context):
-        layout = self.layout
-
-        row = layout.row(align=True)
-        row.label(
-            text="OptiTrack Documentation", icon_value=IconsLoader.get_icon("Info")
-        )
-        row = layout.row(align=True)
-        row.operator("wm.url_open", text="Website").url = "https://optitrack.com"
-        row.operator("wm.url_open", text="Documentation").url = (
-            "https://docs.optitrack.com/plugins/optitrack-blender-plugin/"
-            "optitrack-blender-plugin"
-        )
