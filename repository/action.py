@@ -1,6 +1,12 @@
+# ActionRepository manages takes and keys recordings into them.
+# - Names takes
+# - Gets/creates a take's action
+# - Sets up each object's slot and F-curves, cached the first time it's keyed
+# - FAST-inserts keys, and recalculates the keyed F-curves' handles when
+#   recording stops
+
 import re
 from enum import IntEnum
-
 import bpy
 from bpy.types import (
     Action,
@@ -8,7 +14,6 @@ from bpy.types import (
     Object,
     PoseBone,
 )
-
 if bpy.app.version >= (5, 0, 0):
     from bpy.types import ActionChannelbagFCurves as ActionFCurves
 else:
@@ -28,6 +33,9 @@ def has_recording(object: Object) -> bool:
 
 
 class FCurveIndexEnum(IntEnum):
+    """The channel keyed by each of a bone's F-curves.
+    Rotation W, X, Y, Z, location X, Y, Z."""
+
     QUATERNION_ROTATION_W = 0
     QUATERNION_ROTATION_X = 1
     QUATERNION_ROTATION_Y = 2
@@ -38,6 +46,7 @@ class FCurveIndexEnum(IntEnum):
     LOCATION_Z = 6
 
     def get_keyframe_value(self, pose_bone: PoseBone) -> float:
+        """The bone's current value for this channel."""
         if self >= 4:
             value = pose_bone.location[self - 4]
         else:
@@ -46,18 +55,25 @@ class FCurveIndexEnum(IntEnum):
 
 
 class ActionRepository:
+    """Keys recordings into the current take's action through cached F-curves."""
+
     take_idx: int = 1
 
+    # an armature's bone F-curves
     fcurves: dict[Object, dict[PoseBone, dict[FCurveIndexEnum, FCurve]]] = {}
     # a rigid body object's location and rotation F-curves
     object_fcurves: dict[Object, list[FCurve]] = {}
 
     @classmethod
     def get_action_name(cls) -> str:
+        """Gets the current take's action name."""
+        # formats name as Take<N>
         return f"Take{cls.take_idx}"
 
     @classmethod
     def set_take_idx(cls) -> bool:
+        """Moves to the next free take number if the current take has been recorded.
+        Returns False, keeping the number, if it hasn't."""
         cur_action = bpy.data.actions.get(cls.get_action_name())
         if cur_action is None:
             return False
@@ -74,17 +90,16 @@ class ActionRepository:
         return True
 
     @classmethod
-    def cache_fcurves(cls, objects: list[Object]):
-
+    def clear_fcurve_cache(cls):
+        """Forgets all cached F-curves so new ones are found the first
+        time an object is keyed. Called when recording starts and after undo."""
         cls.fcurves = {}
-        # rigid body F-curves are cached again per recording
         cls.object_fcurves = {}
-        for object in objects:
-            cls.cache_skeleton_fcurves(object)
 
     @classmethod
     def cache_skeleton_fcurves(cls, object: Object) -> dict:
-        """Finds or creates an armature's bone F-curves and caches them."""
+        """Finds or creates every F-curve an armature needs for the current take
+        and stores references to them."""
         cls.assign_action(object)
 
         fcurves = cls.get_fcurves(object=object)
@@ -140,9 +155,11 @@ class ActionRepository:
         object: Object,
         frame_num: int,
     ):
+        """Keys an armature's current pose.
+        Rotation plus root bone location on every bone below the root."""
         pose_bone_to_fcurves = cls.fcurves.get(object)
         if pose_bone_to_fcurves is None:
-            # caches an armature assigned mid-recording
+            # caches the armature the first time it's keyed
             pose_bone_to_fcurves = cls.cache_skeleton_fcurves(object)
 
         for pose_bone in (
@@ -210,6 +227,8 @@ class ActionRepository:
 
     @classmethod
     def get_fcurves(cls, object: Object) -> ActionFCurves:
+        """The F-curves of the object's slot in its action. Creates the action's layer
+        and strip if needed."""
         action = object.animation_data.action
         action_slot = object.animation_data.action_slot
 
@@ -227,6 +246,8 @@ class ActionRepository:
 
     @classmethod
     def get_action(cls, action_name: str) -> Action:
+        """Finds an action by name, or creates it with a fake user so it's kept when
+        unused."""
         action = bpy.data.actions.get(action_name)
         if not action:
             action = bpy.data.actions.new(name=action_name)
@@ -235,6 +256,8 @@ class ActionRepository:
 
     @classmethod
     def assign_action(cls, object: Object):
+        """Gives the object the current take's action, and a slot named after the
+        object."""
         action_name = cls.get_action_name()
         if not object.animation_data:
             object.animation_data_create()
