@@ -123,25 +123,6 @@ def get_as_string(input_str):
         return input_str
 
 
-# Timecode Decoding Functions
-def decode_timecode(in_timecode, in_subframe_timecode):
-    """Takes in timecode and decodes it"""
-    hour = (in_timecode >> 24) & 255
-    minute = (in_timecode >> 16) & 255
-    second = (in_timecode >> 8) & 255
-    frame = in_timecode & 255
-    subframe = in_subframe_timecode
-
-    return hour, minute, second, frame, subframe
-
-
-def stringify_timecode(timecode, timecode_sub):
-    """prints out timecode"""
-    hour, minute, second, frame, subframe = decode_timecode(timecode, timecode_sub)
-    timecode_string = f"{hour:02}:{minute:02}:{second:02}:{frame:02}:{subframe:02}"
-    return timecode_string
-
-
 # MoCap Frame Classes
 class FramePrefixData:
     def __init__(self, frame_number):
@@ -302,9 +283,6 @@ class RigidBody:
         self.rb_marker_list.append(copy.deepcopy(rigid_body_marker))
         return len(self.rb_marker_list)
 
-    # def save_pos_ori(self):
-    #     return self.pos, self.rot
-
     def get_as_string(self, tab_str=0, level=0):
         out_tab_str = get_tab_str(tab_str, level)
         out_tab_str2 = get_tab_str(tab_str, level + 1)
@@ -368,19 +346,6 @@ class RigidBodyData:
 
     def get_rigid_body_count(self):
         return len(self.rigid_body_list)
-
-    # def rigid_body_dict(self):
-    #     for rigid_body in self.rigid_body_list:
-
-    # def get_pos_ori(self):
-    #     locs = []
-    #     oris = []
-
-    #     for rigid_body in self.rigid_body_list:
-    #         loc, ori = rigid_body.save_pos_ori()
-    #         locs.append(loc)
-    #         oris.append(ori)
-    #     return locs, oris
 
     def get_as_string(self, tab_str="  ", level=0):
         out_tab_str = get_tab_str(tab_str, level)
@@ -1032,11 +997,6 @@ class MoCapData:
 
     def set_suffix_data(self, new_suffix_data):
         self.suffix_data = new_suffix_data
-
-    # def retrieve_pos_ori(self):
-    #     if not self.rigid_body_data == None:
-    #         locs, oris = self.rigid_body_data.get_pos_ori()
-    #         return locs, oris
 
     def get_as_string(self, tab_str="  ", level=0):
         out_tab_str = get_tab_str(tab_str, level)

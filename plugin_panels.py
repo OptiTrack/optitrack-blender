@@ -1,17 +1,38 @@
-import bpy
+# Implements the plugin's panels. They draw state and buttons, and change nothing.
+# - Motive tab in the 3D Viewport sidebar: Settings, Connection, Recorder, Info
+# - Motive tab in Properties -> Object: the object's asset dropdown and recorded
+#   timecode, and Assets in Use
+# CLAUDE SESS 2026-12-17: header names the renamed Motive object panel
 
-# from .plugin_skeletons import skeletonDict
 from bpy.types import Panel
-
-from . import plugin_operators
+from .blender_utils import timeline_playing
+from .connection import natnet
 from .icon_viewer import IconsLoader
-from .MoCapData import stringify_timecode
-from .plugin_operators import ConnectOperator
-from .plugin_skeletons import MotiveArmatureOperator
-from .repository.action import ActionRepository
+from .plugin_operators import (
+    AddMotiveArmatureOperator,
+    NewActionOperator,
+    PauseReceiverOperator,
+    RefreshAssetsOperator,
+    StartConnectionOperator,
+    StartReceiverOperator,
+    StartRecordOperator,
+    StopConnectionOperator,
+    StopRecordOperator,
+)
+from .receiver import receiver
+# CLAUDE SESS 2026-12-17: has_recorded_timecode for the Recorded Timecode row (PB-6)
+from .repository.action import ActionRepository, has_recorded_timecode
+from .repository.rigid_body import RigidBodyRepository
+from .repository.skeleton import SkeletonRepository
+# CLAUDE SESS 2026-12-17: for the Recorded Timecode row (PB-6)
+from .timecode import Timecode
+
+# 3D Viewport sidebar, Motive tab
 
 
-class PluginMotive(Panel):
+class MotivePanel(Panel):
+    """The Motive tab's top panel. The other sidebar panels sit inside it."""
+
     bl_idname = "VIEW3D_PT_plugin_motive"
     bl_label = "Optitrack"
     bl_space_type = "VIEW_3D"
@@ -19,13 +40,17 @@ class PluginMotive(Panel):
     bl_category = "Motive"
 
     def draw(self, context):
+        """Draws the plugin's title."""
         layout = self.layout
 
         row = layout.row(align=True)
         row.label(text="Motive Plugin", icon_value=IconsLoader.get_icon("Motive"))
 
 
-class InitialSettings(Panel):
+# TODO: rename or re-section this to introduce settings that aren't connection related
+class SettingsPanel(Panel):
+    """The connection settings containing the Server and Client IPs."""
+
     bl_idname = "VIEW3D_PT_initial_settings"
     bl_label = "Settings"
     bl_space_type = "VIEW_3D"
@@ -34,9 +59,9 @@ class InitialSettings(Panel):
     bl_parent_id = "VIEW3D_PT_plugin_motive"
 
     def draw(self, context):
+        """Draws the IP fields and a reminder to stream with Multicast."""
         layout = self.layout
-        Scene = context.scene
-        initprop = Scene.init_prop
+        initprop = context.scene.init_prop
 
         box = layout.box()
         box.prop(initprop, "server_address")
@@ -48,8 +73,10 @@ class InitialSettings(Panel):
         row.label(text="Multicast in Streaming Settings.")
 
 
-# contains rarely used setting toggles
-class AdvancedSettings(Panel):
+# CLAUDE SESS 2026-12-17: new for PB-6
+class AdvancedSettingsPanel(Panel):
+    """Rarely changed settings, collapsed inside Settings."""
+
     bl_idname = "VIEW3D_PT_advanced_settings"
     bl_label = "Advanced"
     bl_space_type = "VIEW_3D"
@@ -59,11 +86,13 @@ class AdvancedSettings(Panel):
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw(self, context):
-        layout = self.layout
-        layout.prop(context.scene.init_prop, "redraw_recorded_timecode")
+        """Draws the Recorded Timecode redraw switch."""
+        self.layout.prop(context.scene.init_prop, "redraw_recorded_timecode")
 
 
-class Connection(Panel):
+class ConnectionPanel(Panel):
+    """Connecting, Motive's asset list, and receiving."""
+
     bl_idname = "VIEW3D_PT_connection"
     bl_label = "Connection"
     bl_space_type = "VIEW_3D"
@@ -72,22 +101,23 @@ class Connection(Panel):
     bl_parent_id = "VIEW3D_PT_plugin_motive"
 
     def draw(self, context):
+        """Disconnected draws Start Connection. Connected draws Stop Connection.
+        Motive's asset list, Refresh Assets, Add Motive Armature, and Start Receiver or
+        Pause items also included."""
         layout = self.layout
-        Scene = context.scene
-        initprop = Scene.init_prop
 
         row = layout.row(align=True)
         if context.window_manager.connection_status:
             row.operator(
-                plugin_operators.ResetOperator.bl_idname,
-                text=plugin_operators.ResetOperator.bl_label,
+                StopConnectionOperator.bl_idname,
+                text=StopConnectionOperator.bl_label,
                 icon_value=IconsLoader.get_icon("Stop"),
             )
 
             row = layout.row(align=True)
             row.label(text="Motive Assets (ID: Name)")
             row = layout.row(align=True)
-            obj_ls = ConnectOperator.connection_setup.streaming_client.desc_dict
+            obj_ls = natnet.assets
             if obj_ls:
                 box = layout.box()
                 for key, val in obj_ls.items():
@@ -112,52 +142,57 @@ class Connection(Panel):
 
             row = layout.row(align=True)
             row.operator(
-                plugin_operators.RefreshAssetsOperator.bl_idname,
-                text=plugin_operators.RefreshAssetsOperator.bl_label,
+                RefreshAssetsOperator.bl_idname,
+                text=RefreshAssetsOperator.bl_label,
                 icon_value=IconsLoader.get_icon("Refresh"),
             )
 
             layout.row().separator()
             row = layout.row(align=True)
             row.operator(
-                MotiveArmatureOperator.bl_idname,
-                text=MotiveArmatureOperator.bl_label,
+                AddMotiveArmatureOperator.bl_idname,
+                text=AddMotiveArmatureOperator.bl_label,
                 icon="OUTLINER_OB_ARMATURE",
             )
 
             row = layout.row(align=True)
-            if context.window_manager.start_status:
+            receiving = context.window_manager.start_status
+            if receiving and not receiver.hold_recorded:
                 row.label(
                     text="Receiving", icon_value=IconsLoader.get_icon("Checkmark")
                 )
                 row.operator(
-                    plugin_operators.PauseOperator.bl_idname,
-                    text=plugin_operators.PauseOperator.bl_label,
+                    PauseReceiverOperator.bl_idname,
+                    text=PauseReceiverOperator.bl_label,
                     icon_value=IconsLoader.get_icon("Pause"),
                 )
+                # CLAUDE SESS 2026-12-17: Motive's live timecode, shown only while
+                # live view runs, so a paused or held receiver doesn't show it (PB-6)
+                if receiver.timecode is not None:
+                    layout.label(text=f"Timecode: {receiver.timecode}", icon="TIME")
             else:
                 row.operator(
-                    plugin_operators.StartOperator.bl_idname,
-                    text=plugin_operators.StartOperator.bl_label,
+                    StartReceiverOperator.bl_idname,
+                    text=StartReceiverOperator.bl_label,
                     icon_value=IconsLoader.get_icon("Awaiting"),
                 )
-
-            timecode = ConnectOperator.connection_setup.timecode
-            if timecode is not None:
-                row = layout.row(align=True)
-                row.label(
-                    text="Timecode: " + stringify_timecode(*timecode), icon="TIME"
-                )
+                # explain the pause only while playback is what's blocking it
+                if receiving and timeline_playing():
+                    box = layout.box()
+                    box.label(text="Playing back the recording.", icon="INFO")
+                    box.label(text="Start Receiver stops playback.")
 
         else:
             layout.operator(
-                plugin_operators.ConnectOperator.bl_idname,
-                text=plugin_operators.ConnectOperator.bl_label,
+                StartConnectionOperator.bl_idname,
+                text=StartConnectionOperator.bl_label,
                 icon_value=IconsLoader.get_icon("Connect"),
             )
 
 
-class Recorder(Panel):
+class RecorderPanel(Panel):
+    """Recording controls inside the Connection panel."""
+
     bl_idname = "VIEW3D_PT_recorder"
     bl_label = "Recorder"
     bl_space_type = "VIEW_3D"
@@ -167,66 +202,88 @@ class Recorder(Panel):
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw(self, context):
+        """Draws Start Record or Stop, the recording options, the scene's frame range,
+        and the current take."""
         layout = self.layout
-        Scene = context.scene
-        initprop = Scene.init_prop
+        initprop = context.scene.init_prop
+        wm = context.window_manager
 
         row = layout.row(align=True)
-        if context.window_manager.connection_status:
-            # no definite keyframes
-            row.enabled = not initprop.custom_recording
-            if context.window_manager.record2_status:
+        if wm.connection_status:
+            if wm.record_status:
                 row.operator(
-                    plugin_operators.StopRecordOperator.bl_idname,
-                    text=plugin_operators.StopRecordOperator.bl_label,
+                    StopRecordOperator.bl_idname,
+                    text=StopRecordOperator.bl_label,
                     icon_value=IconsLoader.get_icon("RecordStop"),
                 )
             else:
                 row.operator(
-                    plugin_operators.StartRecordOperator.bl_idname,
-                    text=plugin_operators.StartRecordOperator.bl_label,
+                    StartRecordOperator.bl_idname,
+                    text=StartRecordOperator.bl_label,
                     icon_value=IconsLoader.get_icon("Record"),
                 )
 
-            row = layout.row(align=True)
-            row.prop(initprop, "custom_recording")
+            col = layout.column(align=True)
+            # both checkboxes read when recording starts
+            # and are locked while recording
+            col.enabled = not wm.record_status
+            col.prop(initprop, "resample_recording")
+            col.prop(initprop, "custom_recording")
 
-            # selective keyframes
             row = layout.row(align=True)
-            row.enabled = initprop.custom_recording
-            row.operator(
-                plugin_operators.StartEndFrameOperator.bl_idname,
-                text="Select Frame Range",
-            )
-            row = layout.row(align=True)
-            row.enabled = initprop.custom_recording
-            if context.window_manager.record1_status:
-                row.operator(
-                    plugin_operators.StopFrameRecordOperator.bl_idname,
-                    text=plugin_operators.StopRecordOperator.bl_label,
-                    icon_value=IconsLoader.get_icon("RecordStop"),
-                )
-            else:
-                row.operator(
-                    plugin_operators.StartFrameRecordOperator.bl_idname,
-                    text=plugin_operators.StartRecordOperator.bl_label,
-                    icon_value=IconsLoader.get_icon("Record"),
-                )
+            row.enabled = initprop.custom_recording and not wm.record_status
+            row.prop(context.scene, "frame_start", text="Start")
+            row.prop(context.scene, "frame_end", text="End")
 
             layout.label(
                 text=f"Current Action Name: {ActionRepository.get_action_name()}"
             )
             row = layout.row(align=True)
             row.operator(
-                plugin_operators.newActionOperator.bl_idname,
-                text=plugin_operators.newActionOperator.bl_label,
+                NewActionOperator.bl_idname,
+                text=NewActionOperator.bl_label,
             )
         else:
             row.label(text="Start the connection first")
 
 
-# Object Properties Pane
-class AssignObjects(Panel):
+class InfoPanel(Panel):
+    """Links to OptiTrack's website and the plugin's documentation."""
+
+    bl_idname = "VIEW3D_PT_info"
+    bl_label = "Info"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Motive"
+    bl_parent_id = "VIEW3D_PT_plugin_motive"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        """Draws links."""
+        layout = self.layout
+
+        row = layout.row(align=True)
+        row.label(
+            text="OptiTrack Documentation", icon_value=IconsLoader.get_icon("Info")
+        )
+        row = layout.row(align=True)
+        row.operator("wm.url_open", text="Website").url = "https://optitrack.com"
+        row.operator("wm.url_open", text="Documentation").url = (
+            "https://docs.optitrack.com/plugins/optitrack-blender-plugin/"
+            "optitrack-blender-plugin"
+        )
+
+
+# Object Properties
+
+
+# CLAUDE SESS 2026-12-17: now the general Motive panel the TODO here
+# asked for, since PB-6 adds the Recorded Timecode row. Was AssignAssetsPanel,
+# labeled "Motive: Assign Assets". bl_idname is unchanged
+class MotiveObjectPanel(Panel):
+    """Object Properties panel with the object's Motive dropdown and its recorded
+    timecode."""
+
     bl_idname = "OBJECT_PT_assign_objects"
     bl_label = "Motive"
     bl_space_type = "PROPERTIES"
@@ -235,6 +292,10 @@ class AssignObjects(Panel):
     bl_options = {"HEADER_LAYOUT_EXPAND"}
 
     def draw(self, context):
+        """Draws the Rigid Body dropdown for meshes, empties, and cameras.
+        Draws the Skeleton dropdown for armatures.
+        Draws the recorded timecode at the current frame for recorded objects."""
+        # CLAUDE SESS 2026-12-17: docstring adds the Recorded Timecode row
         layout = self.layout
 
         row = layout.row(align=True)
@@ -242,20 +303,17 @@ class AssignObjects(Panel):
 
         layout.use_property_split = True
 
-        existing_conn = plugin_operators.ConnectOperator.connection_setup
-        # bad_obj_types = ['CAMERA', 'LIGHT']
-        if existing_conn.streaming_client:
-            # existing_conn.get_rigid_body_dict(context)
-            existing_conn.get_desc_dict(context)
-            # for obj in bpy.data.objects:
-            # if obj.type not in bad_obj_types:
-            if bpy.context.active_object.select_get():  # ==
-                obj = bpy.context.active_object
+        # uses the object the Properties editor shows
+        # CLAUDE SESS 2026-12-17: looked up once, for the dropdown and the
+        # Recorded Timecode row (PB-6)
+        obj = context.object
+        if natnet.client:
+            if obj is not None:
                 objprop = obj.obj_prop
                 row = layout.row(align=True)
                 obj_name = obj.name
 
-                if obj.type == "MESH":
+                if obj.type in ["MESH", "EMPTY", "CAMERA"]:
                     row.prop(objprop, "rigid_bodies", text=obj_name)
 
                 if obj.type == "ARMATURE":
@@ -269,17 +327,20 @@ class AssignObjects(Panel):
             row = layout.row(align=True)
             row.label(text="Start the connection.")
 
-        # show the object's recorded timecode at the current frame
-        obj = context.object
-        # shown only on objects that were recorded onto
-        if obj is not None and obj.obj_prop.is_property_set("timecode"):
-            timecode = "%02d:%02d:%02d:%02d:%02d" % tuple(obj.obj_prop.timecode)
-            row = layout.row(align=True)
-            row.label(text="Recorded Timecode: " + timecode, icon="TIME")
+        # CLAUDE SESS 2026-12-17: shown with or without a connection, on
+        # objects recorded with timecode, with the frame it belongs to (PB-6)
+        if has_recorded_timecode(obj):
+            timecode = Timecode(*obj.obj_prop.timecode)
+            col = layout.column(align=True)
+            col.label(text="Recorded Timecode:", icon="TIME")
+            col.label(text=f"Frame {context.scene.frame_current}: {timecode}")
 
 
-class AllocatedObjects(Panel):
+class AssetsInUsePanel(Panel):
+    """Lists every object that follows a Motive asset."""
+
     bl_idname = "OBJECT_PT_allocated_objects"
+    # CLAUDE SESS 2026-12-17: drops the Motive prefix inside the Motive panel
     bl_label = "Assets in Use"
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
@@ -288,106 +349,46 @@ class AllocatedObjects(Panel):
     bl_options = {"DEFAULT_CLOSED"}
 
     @classmethod
-    def poll(
-        cls, context
-    ):  # sub panel created only if there are assigned motive objects to show
-        d = plugin_operators.ConnectOperator.connection_setup.assets_blender
-        if d:
-            if ("rigid_body" in d and bool(d["rigid_body"])) or (
-                "skeleton" in d and bool(d["skeleton"])
-            ):
-                return True
+    def poll(cls, context):
+        """Only shown when objects are assigned to Motive assets."""
+        return bool(RigidBodyRepository.objects) or bool(
+            SkeletonRepository.get_render_skeletons()
+        )
 
     def draw(self, context):
-        existing_conn = plugin_operators.ConnectOperator.connection_setup
+        """Draws one row per object containing its name, the asset's ID,
+        and it's Motive name."""
         layout = self.layout
-        for key, val in existing_conn.assets_blender.items():  # assetType: m_ID: b_ID
-            for k, v in val.items():  # m_ID: b_ID
-                m_ID = k
-                b_ID = v["b_ID"]
-                b_obj_name = existing_conn.rev_assets_blender[v["b_ID"]]["obj"].name
-
+        # each rigid body can animate multiple objects
+        rb_desc = natnet.assets.get("rb_desc", {})
+        for m_ID, objs in RigidBodyRepository.objects.items():
+            # assignments outlive an asset that was removed in Motive
+            m_obj_name = rb_desc.get(m_ID, {}).get("name", "(not in Motive)")
+            for obj in objs:
+                b_obj_name = obj.name
                 row = layout.row(align=True)
                 row.alert = True
-
-                if key == "rigid_body":
-                    # assignments outlive an asset that was removed in Motive
-                    m_obj_name = "(not in Motive)"
-                    if k in existing_conn.assets_motive["rb_desc"]:
-                        m_obj_name = existing_conn.assets_motive["rb_desc"][k]["name"]
-                    row.label(
-                        text=b_obj_name + " : " + str(m_ID) + " : " + str(m_obj_name),
-                        icon="OUTLINER_DATA_MESH",
-                    )
-
-                elif key == "skeleton":
-                    m_obj_name = existing_conn.assets_motive["ske_desc"][k]["name"]
-                    row.label(
-                        text=b_obj_name + " : " + str(m_ID) + " : " + str(m_obj_name),
-                        icon="OUTLINER_OB_ARMATURE",
-                    )
-
-
-class AllocatedArmatureBones(Panel):
-    bl_idname = "OBJECT_PT_allocated_arm_bones"
-    bl_label = "Skeleton Bones"
-    bl_space_type = "PROPERTIES"
-    bl_region_type = "WINDOW"
-    bl_context = "object"
-    bl_parent_id = "OBJECT_PT_allocated_objects"
-    bl_options = {"DEFAULT_CLOSED"}
-
-    @classmethod
-    def poll(
-        cls, context
-    ):  # sub panel created only if there are assigned skeleton bones to show
-        if (
-            "skeleton"
-            in plugin_operators.ConnectOperator.connection_setup.assets_blender
-        ):
-            if plugin_operators.ConnectOperator.connection_setup.assets_blender[
-                "skeleton"
-            ]:
-                return True
-        # return bool(plugin_operators.ConnectOperator.connection_setup.assets_blender['skeleton'])
-
-    def draw(self, context):
-        existing_conn = plugin_operators.ConnectOperator.connection_setup
-        layout = self.layout
-        for key, val in existing_conn.assets_blender[
-            "skeleton"
-        ].items():  # assetType: m_ID: b_ID
-            row = layout.row(align=True)
-            row.alert = True
-            row.label(text=existing_conn.assets_motive["ske_desc"][key]["name"] + ": ")
-            for k, v in val["ske_rb_map"]["b_to_m"].items():  # m_ID: b_ID
-                row = layout.row(align=True)
                 row.label(
-                    text=k
-                    + " : "
-                    + str(v)
-                    + " : "
-                    + existing_conn.assets_motive["ske_desc"][key]["rb_id"][v]["name"]
+                    text=b_obj_name + " : " + str(m_ID) + " : " + str(m_obj_name),
+                    icon="OUTLINER_DATA_MESH",
                 )
 
-
-class Info(Panel):
-    bl_idname = "VIEW3D_PT_info"
-    bl_label = "Info"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "UI"
-    bl_category = "Motive"
-    bl_parent_id = "VIEW3D_PT_plugin_motive"
-    bl_options = {"DEFAULT_CLOSED"}
-
-    def draw(self, context):
-        layout = self.layout
-
-        row = layout.row(align=True)
-        row.label(
-            text="OptiTrack Documentation", icon_value=IconsLoader.get_icon("Info")
-        )
-        row = layout.row(align=True)
-        
-        row.operator("wm.url_open", text = "Website").url = "https://optitrack.com"
-        row.operator("wm.url_open", text = "Documentation").url = "https://docs.optitrack.com/plugins/optitrack-blender-plugin/optitrack-blender-plugin"
+        for obj, skeleton in SkeletonRepository.render_object_to_skeleton.items():
+            if skeleton is None:
+                continue
+            # skip armatures deleted since they were assigned
+            try:
+                b_obj_name = obj.name
+            except ReferenceError:
+                continue
+            skeleton = SkeletonRepository.skeletons.get(skeleton.skeleton_id, skeleton)
+            row = layout.row(align=True)
+            row.alert = True
+            row.label(
+                text=b_obj_name
+                + " : "
+                + str(skeleton.skeleton_id)
+                + " : "
+                + skeleton.skeleton_name,
+                icon="OUTLINER_OB_ARMATURE",
+            )

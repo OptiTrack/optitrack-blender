@@ -67,7 +67,7 @@ class NatNetClient:
     # print_level = 0 off
     # print_level = 1 on
     # print_level = >1 on / print every nth mocap frame
-    print_level = 1
+    print_level = 0
 
     def __init__(self):
         # Change this value to the IP address of the NatNet server.
@@ -89,11 +89,10 @@ class NatNetClient:
 
         # Set this to a callback method of your choice to receive per-rigid-body data at each frame.
         self.rigid_body_listener = None
-        # self.model_changed = None
-        # self.motive_edit = None
         self.new_frame_listener = None
-        self.rb_listener = None
         self.data_listener = None
+        # raw bytes of the last 4-byte command response
+        self.command_response = None
 
         # Set Application Name
         self.__application_name = "Not Set"
@@ -548,47 +547,7 @@ class NatNetClient:
             offset += offset_tmp
             rigid_body_data.add_rigid_body(rigid_body)
 
-        # self.rigid_body_id_listener = rigid_body_data.get_id_list()
-
         return offset, rigid_body_data
-
-    # def __unpack_skeleton_rigid_body( self, data, major, minor, rb_num):
-    #     offset = 0
-
-    #     # ID (4 bytes)
-    #     offset += 4
-
-    #     # Position and orientation
-    #     offset += 12 # pos
-    #     offset += 16 # ori
-
-    #     # RB Marker Data ( Before version 3.0.  After Version 3.0 Marker data is in description )
-    #     if( major < 3  and major != 0) :
-    #         # Marker count (4 bytes)
-    #         marker_count = int.from_bytes( data[offset:offset+4], byteorder='little',  signed=True )
-    #         offset += 4
-
-    #         # Marker positions
-    #         for i in range( 0, marker_count ):
-    #             offset += 12
-
-    #         if major >= 2:
-    #             # Marker ID's
-    #             for i in range( 0, marker_count ):
-    #                 offset += 4
-
-    #             # Marker sizes
-    #             for i in range( 0, marker_count ):
-    #                 offset += 4
-
-    #     if major >= 2 :
-    #         offset += 4
-
-    #     # Version 2.6 and later
-    #     if ( ( major == 2 ) and ( minor >= 6 ) ) or major > 2 :
-    #         offset += 2
-
-    #     return offset
 
     def __unpack_skeleton_rigid_body(self, data, major, minor, rb_num):
         offset = 0
@@ -703,18 +662,6 @@ class NatNetClient:
         return offset, rigid_body_data
 
     # Unpack a skeleton object from a data packet
-    # def __unpack_skeleton( self, data, major, minor, skeleton_num=0):
-    #     offset = 0
-    #     offset += 4
-
-    #     rigid_body_count = int.from_bytes( data[offset:offset+4], byteorder='little',  signed=True )
-    #     offset += 4
-    #     if(rigid_body_count > 0):
-    #         for rb_num in range( 0, rigid_body_count ):
-    #             offset_tmp = self.__unpack_skeleton_rigid_body( data[offset:], major, minor, rb_num )
-    #             offset+=offset_tmp
-    #     return offset
-
     def __unpack_skeleton(self, data, major, minor, skeleton_num=0):
         offset = 0
         new_id = int.from_bytes(
@@ -738,23 +685,6 @@ class NatNetClient:
                 offset += offset_tmp
 
         return offset, skeleton
-
-    # def __unpack_skeleton_data( self, data, packet_size, major, minor):
-    #     offset = 0
-    #     # Version 2.1 and later
-    #     skeleton_count = 0
-    #     if( ( major == 2 and minor > 0 ) or major > 2 ):
-    #         skeleton_count = int.from_bytes( data[offset:offset+4], byteorder='little',  signed=True )
-    #         offset += 4
-
-    #         # Get data size (4 bytes)
-    #         offset_tmp, unpackedDataSize = self.__unpack_data_size(data[offset:],major, minor)
-    #         offset += offset_tmp
-    #         if(skeleton_count > 0):
-    #             for skeleton_num in range( 0, skeleton_count ):
-    #                 rel_offset = self.__unpack_skeleton( data[offset:], major, minor, skeleton_num )
-    #                 offset += rel_offset
-    #     return offset
 
     def __unpack_skeleton_data(self, data, packet_size, major, minor):
         skeleton_data = MoCapData.SkeletonData()
@@ -1185,19 +1115,14 @@ class NatNetClient:
         offset += rel_offset
         mocap_data.set_rigid_body_data(rigid_body_data)
         rigid_body_count = rigid_body_data.get_rigid_body_count()
-        # rigid_body_ls = rigid_body_data.rigid_body_list
 
         # Skeleton Data
-        # rel_offset = self.__unpack_skeleton_data(data[offset:], (packet_size - offset),major, minor)
-        # offset += rel_offset
-
         rel_offset, skeleton_data = self.__unpack_skeleton_data(
             data[offset:], (packet_size - offset), major, minor
         )
         offset += rel_offset
         mocap_data.set_skeleton_data(skeleton_data)
         skeleton_count = skeleton_data.get_skeleton_count()
-        # skeleton_ls = skeleton_data.skeleton_list
 
         # Assets ( Motive 3.1/NatNet 4.1 and greater)
         if ((major == 4) and (minor > 0)) or (major > 4):
@@ -1256,46 +1181,17 @@ class NatNetClient:
         tracked_models_changed = frame_suffix_data.tracked_models_changed
         edit_mode = frame_suffix_data.edit_mode
 
-        # if self.model_changed is not None:
-        #     self.model_changed(tracked_models_changed)
-
-        # if self.motive_edit is not None:
-        #     self.motive_edit(edit_mode)
-
-        # if self.rb_listener is not None:
-        #     rb_dict = {}
-        #     rb_dict["frame_number"] = frame_number
-        #     rb_dict[ "rb_id"] = rigid_body
-
-        #     self.rb_listener( rb_dict )
-
-        # rb_data = {}
-        # for rb in rigid_body_data:
-        #     rb_data[rigid_body_ls[i].id_num] = {'pos': rigid_body_ls[i].pos, 'rot': rigid_body_ls[i].rot}
-
-        # ske_data = {}
-        # for i in range(skeleton_count):
-        #     ske = skeleton_ls[i]
-        #     ske_data[ske.id_num] = {}
-        #     ske_rb = ske.rigid_body_list
-        #     for j in range(len(ske_rb)):
-        #         ske_data[ske.id_num][ske_rb[j].id_num] = {'pos': ske_rb[j].pos, 'rot': ske_rb[j].rot}
-
         # Send information to any listener.
         if self.data_listener is not None:
             data_dict = {}
             data_dict["tracked_models_changed"] = tracked_models_changed
             data_dict["edit_mode"] = edit_mode
             data_dict["frame_number"] = frame_number
+            # CLAUDE SESS 2026-12-17: passes the frame's timecode to the plugin (PB-6)
             data_dict["timecode"] = timecode
             data_dict["timecode_sub"] = timecode_sub
-            # data_dict[ "rigid_body_count" ] = rigid_body_count
-            # data_dict["rb_data"] = rb_data
-            # data_dict[ "skeleton_count" ] = skeleton_count
-            # data_dict[ "ske_data"] = ske_data
             data_dict["rb_data"] = rigid_body_data.rb_data
             data_dict["ske_data"] = skeleton_data.ske_data
-            # print(data_dict)
             self.data_listener(data_dict)
 
         return offset, mocap_data
@@ -2156,13 +2052,11 @@ class NatNetClient:
                             print_level = 1
                         else:
                             print_level = 0
-                # print("command_thread_function")
                 message_id, dict_temp = self.__process_message(data, print_level)
 
                 if dict_temp is not None:
                     self.desc_dict = dict_temp
 
-                # self.command_ready_event.set()
                 data = bytearray(0)
 
             if not self.use_multicast:
@@ -2219,7 +2113,6 @@ class NatNetClient:
         return 0
 
     def __process_message(self, data: bytes, print_level=0):
-        # print("process_message")
         # return message ID
         major = self.get_major()
         minor = self.get_minor()
@@ -2253,14 +2146,12 @@ class NatNetClient:
                 data[offset:], packet_size, major, minor
             )
             offset += offset_tmp
-            # print("MoCap Frame: %d\n"%(mocap_data.prefix_data.frame_number))
-            # get a string version of the data for output
-            mocap_data_str = mocap_data.get_as_string()
-            if print_level == 0:
+            if print_level >= 1:
+                # get a string version of the data for output
+                mocap_data_str = mocap_data.get_as_string()
                 print("%s\n" % mocap_data_str)
 
         elif message_id == self.NAT_MODELDEF:
-            # global rigid_body_dict
             trace("Message ID  : %3.1d NAT_MODELDEF" % message_id)
             trace("Packet Size : %d" % packet_size)
             offset_tmp, data_descs = self.__unpack_data_descriptions(
@@ -2289,36 +2180,12 @@ class NatNetClient:
                 }
 
                 skeleton_name = DataDescriptions.get_as_string(skeleton.name)
-
-                ske_name_len = len(DataDescriptions.get_as_string(skeleton.name))
-                desc_dict["ske_desc"][skeleton.id_num] = {}
-                desc_dict["ske_desc"][skeleton.id_num]["name"] = (
-                    DataDescriptions.get_as_string(skeleton.name)
-                )
-                desc_dict["ske_desc"][skeleton.id_num]["rb_id"] = {}
-                desc_dict["ske_desc"][skeleton.id_num]["rb_name"] = {}
+                # keep the skeleton's name
+                desc_dict["ske_desc"][skeleton.id_num] = {"name": skeleton_name}
                 for rigid_body in skeleton.rigid_body_description_list:
-                    desc_dict["ske_desc"][skeleton.id_num]["rb_id"][
-                        rigid_body.id_num
-                    ] = {
-                        "name": DataDescriptions.get_as_string(rigid_body.sz_name)[
-                            ske_name_len + 1 :
-                        ],
-                        "pos": rigid_body.pos,
-                        "parent_id": rigid_body.parent_id,
-                    }
-                    desc_dict["ske_desc"][skeleton.id_num]["rb_name"][
-                        DataDescriptions.get_as_string(rigid_body.sz_name)[
-                            ske_name_len + 1 :
-                        ]
-                    ] = {
-                        "id": rigid_body.id_num,
-                        "pos": rigid_body.pos,
-                        "parent_id": rigid_body.parent_id,
-                    }
-
+                    # bone names start with the skeleton's name and a separator
                     bone_name = DataDescriptions.get_as_string(rigid_body.sz_name)[
-                        ske_name_len + 1 :
+                        len(skeleton_name) + 1 :
                     ]
 
                     parent_bone_data = skeleton_bones.get(
@@ -2353,6 +2220,8 @@ class NatNetClient:
             trace("Message ID  : %3.1d NAT_RESPONSE" % message_id)
             trace("Packet Size : ", packet_size)
             if packet_size == 4:
+                # keep the raw response
+                self.command_response = bytes(data[offset : offset + 4])
                 command_response = int.from_bytes(
                     data[offset : offset + 4], byteorder="little", signed=True
                 )
@@ -2424,7 +2293,6 @@ class NatNetClient:
             command == self.NAT_REQUEST_MODELDEF
             or command == self.NAT_REQUEST_FRAMEOFDATA
         ):
-            # print("send_request")
             packet_size = 0
             command_str = ""
         elif command == self.NAT_REQUEST:
@@ -2552,7 +2420,6 @@ class NatNetClient:
         self.stop_threads = False
 
         self.msg_id = 1
-        # self.desc_dict_updated = False
         self.desc_dict = {}
 
         # Create a separate thread for receiving data packets

@@ -1,4 +1,13 @@
+# The plugin's registration with Blender.
+# - bl_info lists the plugin in Edit > Preferences > Add-ons
+# - register adds the properties, buttons, panels, icons and event handlers
+# - unregister stops the connection and the frame timer and removes them
+
+import bpy  # Blender Python Module
+
 # Edit -> Preferences -> Add-ons
+# TODO: reformat metadata into a blender_manifest.toml
+# to allow publishing the plugin on Blender's extensions platform
 bl_info = {
     "name": "Motive Blender Plugin",
     "author": "OptiTrack",
@@ -10,66 +19,58 @@ bl_info = {
     "category": "OptiTrack",
 }
 
-# Import libraries
-if "bpy" not in locals():
-    import bpy  # Blender Python Module
-
 
 # Register and unregister classes
 def register():
+    """Registers the plugin's properties, buttons, panels, icons, and event handlers."""
     from . import (
-        Modified_NatNetClient,
         app_handlers,
         icon_viewer,
         plugin_operators,
         plugin_panels,
-        plugin_skeletons,
         property_definitions,
-        repository,
     )
-
-    if "bpy" not in locals():
-        pass
-    else:
-        import importlib
-
-        importlib.reload(plugin_panels)
-        importlib.reload(plugin_operators)
-        importlib.reload(plugin_skeletons)
-        importlib.reload(Modified_NatNetClient)
-        importlib.reload(property_definitions)
-        importlib.reload(app_handlers)
-        importlib.reload(icon_viewer)
 
     global classes
     classes = [
-        plugin_panels.PluginMotive,
+        # properties
         property_definitions.CustomSceneProperties,
         property_definitions.CustomObjectProperties,
-        plugin_panels.InitialSettings,
-        plugin_panels.AdvancedSettings,
-        plugin_panels.AssignObjects,
-        plugin_panels.AllocatedObjects,
-        plugin_panels.AllocatedArmatureBones,
-        plugin_panels.Connection,
-        plugin_panels.Recorder,
-        plugin_operators.ResetOperator,
-        plugin_operators.ConnectOperator,
+        # buttons
+        plugin_operators.StartConnectionOperator,
+        plugin_operators.StopConnectionOperator,
         plugin_operators.RefreshAssetsOperator,
-        plugin_operators.StartOperator,
-        plugin_operators.PauseOperator,
+        plugin_operators.AddMotiveArmatureOperator,
+        plugin_operators.StartReceiverOperator,
+        plugin_operators.PauseReceiverOperator,
         plugin_operators.StartRecordOperator,
         plugin_operators.StopRecordOperator,
-        plugin_operators.StartEndFrameOperator,
-        plugin_operators.StartFrameRecordOperator,
-        plugin_operators.StopFrameRecordOperator,
-        plugin_operators.newActionOperator,
-        plugin_skeletons.MotiveArmatureOperator,
-        plugin_panels.Info,
+        plugin_operators.NewActionOperator,
+        # panels, in the order they're shown
+        plugin_panels.MotivePanel,
+        plugin_panels.SettingsPanel,
+        # CLAUDE SESS 2026-12-17: Advanced settings and the renamed
+        # Object Properties panel (PB-6)
+        plugin_panels.AdvancedSettingsPanel,
+        plugin_panels.MotiveObjectPanel,
+        plugin_panels.AssetsInUsePanel,
+        plugin_panels.ConnectionPanel,
+        plugin_panels.RecorderPanel,
+        plugin_panels.InfoPanel,
     ]
 
     for cls in classes:
         bpy.utils.register_class(cls)
+
+    bpy.types.WindowManager.connection_status = bpy.props.BoolProperty(
+        name="Connection Status", default=False
+    )
+    bpy.types.WindowManager.start_status = bpy.props.BoolProperty(
+        name="Start Status", default=False
+    )
+    bpy.types.WindowManager.record_status = bpy.props.BoolProperty(
+        name="Record Status", default=False
+    )
 
     icon_viewer.IconsLoader.registering_icons()
     bpy.types.Scene.init_prop = bpy.props.PointerProperty(
@@ -80,16 +81,32 @@ def register():
     )
     bpy.app.handlers.depsgraph_update_post.append(app_handlers.object_handler)
     bpy.app.handlers.load_post.append(app_handlers.load_handler)
-    bpy.app.handlers.frame_change_post.append(app_handlers.recorded_timecode_redraw)
-
-    repository.register()
+    bpy.app.handlers.frame_change_post.append(app_handlers.frame_handler)
+    # CLAUDE SESS 2026-12-17: redraws Recorded Timecode (PB-6)
+    bpy.app.handlers.frame_change_post.append(app_handlers.timecode_handler)
+    bpy.app.handlers.animation_playback_pre.append(app_handlers.playback_handler)
+    bpy.app.handlers.animation_playback_post.append(app_handlers.playback_handler)
+    bpy.app.handlers.undo_post.append(app_handlers.undo_handler)
+    bpy.app.handlers.redo_post.append(app_handlers.undo_handler)
 
 
 def unregister():
-    from . import app_handlers, icon_viewer, repository
+    """Stops the connection and the frame timer,
+    then removes everything register added."""
+    from . import app_handlers, icon_viewer, plugin_operators
+    from .receiver import receiver
+
+    # stop NatNet threads, unregister the tick timer,
+    # and reset the plugin's properties when the plugin is disabled.
+    plugin_operators.stop_connection(bpy.context)
+    receiver.stop_tick()
 
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)
+
+    del bpy.types.WindowManager.connection_status
+    del bpy.types.WindowManager.start_status
+    del bpy.types.WindowManager.record_status
 
     del bpy.types.Scene.init_prop
     del bpy.types.Object.obj_prop
@@ -99,9 +116,19 @@ def unregister():
         bpy.app.handlers.depsgraph_update_post.remove(app_handlers.object_handler)
 
     bpy.app.handlers.load_post.remove(app_handlers.load_handler)
-    bpy.app.handlers.frame_change_post.remove(app_handlers.recorded_timecode_redraw)
-
-    repository.unregister()
+    # CLAUDE SESS 2026-12-17: also removes timecode_handler (PB-6)
+    for handler in (app_handlers.frame_handler, app_handlers.timecode_handler):
+        if handler in bpy.app.handlers.frame_change_post:
+            bpy.app.handlers.frame_change_post.remove(handler)
+    for handlers in (
+        bpy.app.handlers.animation_playback_pre,
+        bpy.app.handlers.animation_playback_post,
+    ):
+        if app_handlers.playback_handler in handlers:
+            handlers.remove(app_handlers.playback_handler)
+    for handlers in (bpy.app.handlers.undo_post, bpy.app.handlers.redo_post):
+        if app_handlers.undo_handler in handlers:
+            handlers.remove(app_handlers.undo_handler)
 
 
 if __name__ == "__main__":

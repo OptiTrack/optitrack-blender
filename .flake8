@@ -1,0 +1,11 @@
+[flake8]
+max-line-length = 88
+extend-ignore = E203
+# NatNet SDK files stay as close to the SDK sample as possible
+extend-exclude =
+    DataDescriptions.py,
+    MoCapData.py,
+    Modified_NatNetClient.py,
+per-file-ignores =
+    # Allows compatibility with Blender properties declared as annotations
+    property_definitions.py: F722, F821
