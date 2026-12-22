@@ -7,8 +7,6 @@
 # - Resets the dropdowns and connection flags when the connection stops
 
 import bpy
-# CLAUDE SESS 2026-12-17: the header's recorded timecode line, and
-# IntVectorProperty for the recorded timecode (PB-6)
 from bpy.props import BoolProperty, EnumProperty, IntVectorProperty, StringProperty
 from bpy.types import PropertyGroup
 from .connection import natnet
@@ -70,8 +68,6 @@ def update_skeleton_list(self, context):
 class CustomObjectProperties(PropertyGroup):
     """Each object's Motive dropdowns and recorded timecode (object.obj_prop)."""
 
-    # CLAUDE SESS 2026-12-17: docstring adds the recorded timecode
-
     rigid_bodies: EnumProperty(
         name="Rigid Body",
         description="Assign objects in scene to rigid body IDs",
@@ -88,8 +84,6 @@ class CustomObjectProperties(PropertyGroup):
         options={"SKIP_SAVE"},
     )
 
-    # CLAUDE SESS 2026-12-17: keyed while recording, so playback sets it
-    # to each frame's timecode (PB-6)
     timecode: IntVectorProperty(
         name="Recorded Timecode",
         description=(
@@ -131,8 +125,7 @@ class CustomSceneProperties(PropertyGroup):
         default=False,
     )
 
-    # CLAUDE SESS 2026-12-17: switch for redrawing Recorded Timecode during
-    # playback, off by default (PB-6)
+    # redraw Recorded Timecode during playback. off by default.
     redraw_recorded_timecode: BoolProperty(
         name="Recorded Timecode During Playback",
         description="Update Recorded Timecode on every played frame",

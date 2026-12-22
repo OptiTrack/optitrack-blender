@@ -4,8 +4,7 @@
 # - Live view skips to the newest frame, recording keys every frame in order
 # - Starts and pauses receiving
 # - Holds recorded objects on their recording once the user moves the timeline
-# - Keeps the timecode of the last frame taken from the queue, for the sidebar
-# CLAUDE SESS 2026-12-17: header line above (PB-6)
+# - Keeps the timecode of the last frame taken from the queue
 
 from dataclasses import dataclass
 from queue import Queue
@@ -22,7 +21,6 @@ from .recorder import recorder
 from .repository.action import has_recording
 from .repository.rigid_body import RigidBodyRepository
 from .repository.skeleton import SkeletonRepository
-# CLAUDE SESS 2026-12-17: the frame's timecode type (PB-6)
 from .timecode import Timecode
 
 TICK_INTERVAL_SECONDS = 1 / 120  # 120 Hz
@@ -43,7 +41,7 @@ class Frame:
     rigid_bodies: list
     # (SkeletonData, bone frames) for each skeleton in the frame
     skeletons: list
-    # CLAUDE SESS 2026-12-17: Motive's timecode for the frame (PB-6)
+    # timecode for the frame
     timecode: Timecode
 
 
@@ -71,8 +69,8 @@ class FrameReceiver:
         self.hold_recorded = False
         # when recording last moved the playhead
         self.playhead_time = time()
-        # CLAUDE SESS 2026-12-17: the timecode of the last frame taken from the
-        # queue, shown in the sidebar. None until the first frame
+        # the timecode of the last frame taken from the queue.
+        # None until the first frame.
         self.timecode = None
 
     # NatNet data thread
@@ -109,7 +107,6 @@ class FrameReceiver:
                 continue
             skeletons.append((skeleton_data, bone_frames))
 
-        # CLAUDE SESS 2026-12-17: adds the frame's timecode (PB-6)
         timecode = Timecode.from_natnet(
             data_dict["timecode"], data_dict["timecode_sub"]
         )
@@ -181,8 +178,6 @@ class FrameReceiver:
         if self.queue.empty():
             return
         frame = self.queue.get()
-        # CLAUDE SESS 2026-12-17: shows the frame's timecode in the sidebar, even
-        # when the frame isn't keyed (resampled away or outside the frame range)
         self.timecode = frame.timecode
         redraw_sidebar()
         scene = bpy.context.scene
@@ -213,7 +208,6 @@ class FrameReceiver:
             if skip_recorded and has_recording(obj):
                 continue
             try:
-                # CLAUDE SESS 2026-12-17: also passes the timecode to key (PB-6)
                 RigidBodyRepository.render_and_insert_keyframe(
                     obj,
                     location,
@@ -231,7 +225,6 @@ class FrameReceiver:
                     target_skeleton_data=skeleton_data,
                     frame_data=bone_frames,
                     skip_recorded=skip_recorded,
-                    # CLAUDE SESS 2026-12-17: the timecode to key (PB-6)
                     timecode=frame.timecode,
                 )
             except (KeyError, ReferenceError):

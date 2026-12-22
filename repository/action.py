@@ -5,11 +5,9 @@
 # - FAST-inserts keys, and recalculates the keyed F-curves' handles when
 #   recording stops
 # - Keys each recorded frame's Motive timecode on the object
-# CLAUDE SESS 2026-12-17: header line above (PB-6)
 
 import re
 from enum import IntEnum
-# CLAUDE SESS 2026-12-17: for has_recorded_timecode (PB-6)
 from typing import Optional
 import bpy
 from bpy.types import (
@@ -18,7 +16,6 @@ from bpy.types import (
     Object,
     PoseBone,
 )
-# CLAUDE SESS 2026-12-17: the frame's timecode type (PB-6)
 from ..timecode import Timecode
 
 if bpy.app.version >= (5, 0, 0):
@@ -26,7 +23,6 @@ if bpy.app.version >= (5, 0, 0):
 else:
     from bpy.types import ActionFCurves
 
-# CLAUDE SESS 2026-12-17: the data path of CustomObjectProperties.timecode
 TIMECODE_DATA_PATH = "obj_prop.timecode"
 
 
@@ -42,8 +38,6 @@ def has_recording(object: Object) -> bool:
         return False
 
 
-# CLAUDE SESS 2026-12-17: new for PB-6. Also checks the action, because the
-# timecode property keeps its last value after the animation is removed
 def has_recorded_timecode(object: Optional[Object]) -> bool:
     """True when the object is animated by a recording with Motive's timecode."""
     return (
@@ -84,7 +78,7 @@ class ActionRepository:
     fcurves: dict[Object, dict[PoseBone, dict[FCurveIndexEnum, FCurve]]] = {}
     # a rigid body object's location and rotation F-curves
     object_fcurves: dict[Object, list[FCurve]] = {}
-    # CLAUDE SESS 2026-12-17: an object's timecode F-curves (PB-6)
+    # an object's timecode F-curves
     timecode_fcurves: dict[Object, list[FCurve]] = {}
 
     @classmethod
@@ -118,7 +112,6 @@ class ActionRepository:
         time an object is keyed. Called when recording starts and after undo."""
         cls.fcurves = {}
         cls.object_fcurves = {}
-        # CLAUDE SESS 2026-12-17: clears the timecode F-curves too
         cls.timecode_fcurves = {}
 
     @classmethod
@@ -223,8 +216,6 @@ class ActionRepository:
         with FAST inserts into cached F-curves."""
         fcurves = cls.object_fcurves.get(object)
         if fcurves is None:
-            # CLAUDE SESS 2026-12-17: finds the F-curves with
-            # find_or_create_fcurves, which timecode keying shares
             fcurves = cls.find_or_create_fcurves(object, "location", 3)
             fcurves += cls.find_or_create_fcurves(object, "rotation_quaternion", 4)
             cls.object_fcurves[object] = fcurves
@@ -234,14 +225,12 @@ class ActionRepository:
                 frame=frame_num, value=value, options={"FAST"}
             )
 
-    # CLAUDE SESS 2026-12-17: new for PB-6
     @classmethod
     def timecode_keyframe_insert(
         cls, object: Object, timecode: Timecode, frame_num: int
     ):
         """Keys a recorded frame's timecode on the object with FAST inserts into
-        cached F-curves. The keys are constant, so a gap in the recording shows
-        the last timecode instead of blending one."""
+        cached F-curves. A gap in the recording shows the last timecode."""
         fcurves = cls.timecode_fcurves.get(object)
         if fcurves is None:
             fcurves = cls.find_or_create_fcurves(object, TIMECODE_DATA_PATH, 5)
@@ -259,7 +248,6 @@ class ActionRepository:
             for fcurves in pose_bone_to_fcurves.values():
                 for fcurve in fcurves.values():
                     fcurve.update()
-        # CLAUDE SESS 2026-12-17: includes the timecode F-curves
         for fcurves in (
             *cls.object_fcurves.values(),
             *cls.timecode_fcurves.values(),
@@ -267,7 +255,6 @@ class ActionRepository:
             for fcurve in fcurves:
                 fcurve.update()
 
-    # CLAUDE SESS 2026-12-17: new, shared by rigid body and timecode keying
     @classmethod
     def find_or_create_fcurves(
         cls, object: Object, data_path: str, count: int

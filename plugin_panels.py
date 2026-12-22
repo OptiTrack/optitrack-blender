@@ -1,8 +1,6 @@
 # Implements the plugin's panels. They draw state and buttons, and change nothing.
 # - Motive tab in the 3D Viewport sidebar: Settings, Connection, Recorder, Info
-# - Motive tab in Properties -> Object: the object's asset dropdown and recorded
-#   timecode, and Assets in Use
-# CLAUDE SESS 2026-12-17: header names the renamed Motive object panel
+# - Motive tab in Properties -> Object
 
 from bpy.types import Panel
 from .blender_utils import timeline_playing
@@ -20,11 +18,9 @@ from .plugin_operators import (
     StopRecordOperator,
 )
 from .receiver import receiver
-# CLAUDE SESS 2026-12-17: has_recorded_timecode for the Recorded Timecode row (PB-6)
 from .repository.action import ActionRepository, has_recorded_timecode
 from .repository.rigid_body import RigidBodyRepository
 from .repository.skeleton import SkeletonRepository
-# CLAUDE SESS 2026-12-17: for the Recorded Timecode row (PB-6)
 from .timecode import Timecode
 
 # 3D Viewport sidebar, Motive tab
@@ -73,7 +69,6 @@ class SettingsPanel(Panel):
         row.label(text="Multicast in Streaming Settings.")
 
 
-# CLAUDE SESS 2026-12-17: new for PB-6
 class AdvancedSettingsPanel(Panel):
     """Rarely changed settings, collapsed inside Settings."""
 
@@ -166,8 +161,7 @@ class ConnectionPanel(Panel):
                     text=PauseReceiverOperator.bl_label,
                     icon_value=IconsLoader.get_icon("Pause"),
                 )
-                # CLAUDE SESS 2026-12-17: Motive's live timecode, shown only while
-                # live view runs, so a paused or held receiver doesn't show it (PB-6)
+                # timecode shown only while the receiver is live
                 if receiver.timecode is not None:
                     layout.label(text=f"Timecode: {receiver.timecode}", icon="TIME")
             else:
@@ -277,9 +271,6 @@ class InfoPanel(Panel):
 # Object Properties
 
 
-# CLAUDE SESS 2026-12-17: now the general Motive panel the TODO here
-# asked for, since PB-6 adds the Recorded Timecode row. Was AssignAssetsPanel,
-# labeled "Motive: Assign Assets". bl_idname is unchanged
 class MotiveObjectPanel(Panel):
     """Object Properties panel with the object's Motive dropdown and its recorded
     timecode."""
@@ -295,7 +286,6 @@ class MotiveObjectPanel(Panel):
         """Draws the Rigid Body dropdown for meshes, empties, and cameras.
         Draws the Skeleton dropdown for armatures.
         Draws the recorded timecode at the current frame for recorded objects."""
-        # CLAUDE SESS 2026-12-17: docstring adds the Recorded Timecode row
         layout = self.layout
 
         row = layout.row(align=True)
@@ -304,8 +294,6 @@ class MotiveObjectPanel(Panel):
         layout.use_property_split = True
 
         # uses the object the Properties editor shows
-        # CLAUDE SESS 2026-12-17: looked up once, for the dropdown and the
-        # Recorded Timecode row (PB-6)
         obj = context.object
         if natnet.client:
             if obj is not None:
@@ -327,8 +315,6 @@ class MotiveObjectPanel(Panel):
             row = layout.row(align=True)
             row.label(text="Start the connection.")
 
-        # CLAUDE SESS 2026-12-17: shown with or without a connection, on
-        # objects recorded with timecode, with the frame it belongs to (PB-6)
         if has_recorded_timecode(obj):
             timecode = Timecode(*obj.obj_prop.timecode)
             col = layout.column(align=True)
@@ -340,7 +326,6 @@ class AssetsInUsePanel(Panel):
     """Lists every object that follows a Motive asset."""
 
     bl_idname = "OBJECT_PT_allocated_objects"
-    # CLAUDE SESS 2026-12-17: drops the Motive prefix inside the Motive panel
     bl_label = "Assets in Use"
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"

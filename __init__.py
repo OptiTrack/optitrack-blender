@@ -49,8 +49,6 @@ def register():
         # panels, in the order they're shown
         plugin_panels.MotivePanel,
         plugin_panels.SettingsPanel,
-        # CLAUDE SESS 2026-12-17: Advanced settings and the renamed
-        # Object Properties panel (PB-6)
         plugin_panels.AdvancedSettingsPanel,
         plugin_panels.MotiveObjectPanel,
         plugin_panels.AssetsInUsePanel,
@@ -82,7 +80,6 @@ def register():
     bpy.app.handlers.depsgraph_update_post.append(app_handlers.object_handler)
     bpy.app.handlers.load_post.append(app_handlers.load_handler)
     bpy.app.handlers.frame_change_post.append(app_handlers.frame_handler)
-    # CLAUDE SESS 2026-12-17: redraws Recorded Timecode (PB-6)
     bpy.app.handlers.frame_change_post.append(app_handlers.timecode_handler)
     bpy.app.handlers.animation_playback_pre.append(app_handlers.playback_handler)
     bpy.app.handlers.animation_playback_post.append(app_handlers.playback_handler)
@@ -116,7 +113,6 @@ def unregister():
         bpy.app.handlers.depsgraph_update_post.remove(app_handlers.object_handler)
 
     bpy.app.handlers.load_post.remove(app_handlers.load_handler)
-    # CLAUDE SESS 2026-12-17: also removes timecode_handler (PB-6)
     for handler in (app_handlers.frame_handler, app_handlers.timecode_handler):
         if handler in bpy.app.handlers.frame_change_post:
             bpy.app.handlers.frame_change_post.remove(handler)

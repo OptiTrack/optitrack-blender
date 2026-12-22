@@ -32,9 +32,7 @@ def stop_playback():
 
 
 def redraw_sidebar():
-    """Redraws the 3D Viewports' sidebars, where the Motive panels are."""
-    # CLAUDE SESS 2026-12-17: redraws only the sidebar, not the whole
-    # viewport, because the live timecode redraws it on every frame
+    """Redraws the 3D Viewports' sidebars."""
     for window in bpy.context.window_manager.windows:
         for area in window.screen.areas:
             if area.type == "VIEW_3D":
@@ -43,8 +41,6 @@ def redraw_sidebar():
                         region.tag_redraw()
 
 
-# CLAUDE SESS 2026-12-17: new, so Recorded Timecode can redraw when playback starts
-# and during playback (PB-6)
 def redraw_object_properties():
     """Redraws the Properties editors that show the Object tab."""
     for window in bpy.context.window_manager.windows:

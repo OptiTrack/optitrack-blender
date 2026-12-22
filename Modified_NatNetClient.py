@@ -1187,7 +1187,6 @@ class NatNetClient:
             data_dict["tracked_models_changed"] = tracked_models_changed
             data_dict["edit_mode"] = edit_mode
             data_dict["frame_number"] = frame_number
-            # CLAUDE SESS 2026-12-17: passes the frame's timecode to the plugin (PB-6)
             data_dict["timecode"] = timecode
             data_dict["timecode_sub"] = timecode_sub
             data_dict["rb_data"] = rigid_body_data.rb_data

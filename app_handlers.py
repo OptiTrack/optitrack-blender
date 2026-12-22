@@ -2,12 +2,9 @@
 # - object_handler: handles changes to the scene
 # - frame_handler: holds live view when the timeline is in use
 # - undo_handler: relinks objects after undo and redo
-# - playback_handler: redraws the Motive panels and Recorded Timecode when playback
-#   starts or stops
+# - playback_handler: redraws the Motive panels when playback starts or stops
 # - timecode_handler: redraws the active object's Recorded Timecode on every played
-#   frame, when enabled
-# CLAUDE SESS 2026-12-17: playback_handler and timecode_handler lines above, and
-# their imports (PB-6)
+#   frame when enabled
 # - load_handler: stops the connection when a file is opened or created
 
 import bpy
@@ -54,19 +51,15 @@ def undo_handler(scene, *args):
 
 @persistent
 def playback_handler(*args):
-    """Update the Motive panels and Recorded Timecode when playback starts or stops."""
+    """Update the Motive panels when playback starts or stops."""
     redraw_sidebar()
-    # CLAUDE SESS 2026-12-17: Recorded Timecode shows the frame playback starts
-    # on, even if recording left it on an older frame (PB-6)
     redraw_object_properties()
 
 
-# CLAUDE SESS 2026-12-17: new for PB-6
 @persistent
 def timecode_handler(scene):
-    """Redraws the active object's Recorded Timecode on every frame change, when
-    enabled. Blender redraws it on scrubbing, stepping and stopping, but not
-    during playback or recording."""
+    """Redraws the active object's Recorded Timecode
+    on every frame change when enabled."""
     if scene.init_prop.redraw_recorded_timecode and has_recorded_timecode(
         bpy.context.view_layer.objects.active
     ):

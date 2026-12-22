@@ -89,16 +89,13 @@ class RigidBodyRepository:
         location,
         rotation: Quaternion,
         keyframe_num=None,
-        # CLAUDE SESS 2026-12-17: the timecode to key, in the docstring too (PB-6)
         timecode=None,
     ):
-        """Poses an object. When keyframe_num is given, keys the pose and the
-        frame's timecode."""
+        """Poses an object. When keyframe_num is given, keys the pose and timecode."""
         obj.location = location
         obj.rotation_mode = "QUATERNION"
         obj.rotation_quaternion = rotation
         if keyframe_num is not None:
             ActionRepository.assign_action(obj)
             ActionRepository.object_keyframe_insert(obj, keyframe_num)
-            # CLAUDE SESS 2026-12-17: keys the frame's timecode (PB-6)
             ActionRepository.timecode_keyframe_insert(obj, timecode, keyframe_num)

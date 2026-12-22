@@ -10,7 +10,6 @@ import bpy
 from bpy.types import EditBone, Object
 from mathutils import Matrix, Quaternion, Vector
 from ..blender_utils import object_exists
-# CLAUDE SESS 2026-12-17: for the timecode parameters (PB-6)
 from ..timecode import Timecode
 from .action import ActionRepository, has_recording
 
@@ -230,7 +229,6 @@ class SkeletonData:
         object: Object,
         frame_data: dict[str, FrameData],
         keyframe_num: Optional[int] = None,
-        # CLAUDE SESS 2026-12-17: the timecode to key, in the docstring too (PB-6)
         timecode: Optional[Timecode] = None,
     ):
         """Poses an armature from a frame. When keyframe_num is given, keys the pose
@@ -264,7 +262,6 @@ class SkeletonData:
                     object=object,
                     frame_num=keyframe_num,
                 )
-                # CLAUDE SESS 2026-12-17: keys the frame's timecode (PB-6)
                 ActionRepository.timecode_keyframe_insert(
                     object, timecode, keyframe_num
                 )
@@ -366,7 +363,6 @@ class SkeletonRepository:
         frame_data: dict[str, FrameData],
         keyframe_num: Optional[int] = None,
         skip_recorded: bool = False,
-        # CLAUDE SESS 2026-12-17: the timecode to key (PB-6)
         timecode: Optional[Timecode] = None,
     ):
         """Poses every armature assigned to a skeleton from a frame.
@@ -386,7 +382,6 @@ class SkeletonRepository:
                     object=object,
                     keyframe_num=keyframe_num,
                     frame_data=frame_data,
-                    # CLAUDE SESS 2026-12-17: passes the timecode on (PB-6)
                     timecode=timecode,
                 )
 
