@@ -30,16 +30,19 @@ def register():
         plugin_panels,
         property_definitions,
     )
+    from .repository.marker import MarkerRepository
 
     global classes
     classes = [
         # properties
+        property_definitions.CustomMarkerProperties,
         property_definitions.CustomSceneProperties,
         property_definitions.CustomObjectProperties,
         # buttons
         plugin_operators.StartConnectionOperator,
         plugin_operators.StopConnectionOperator,
         plugin_operators.RefreshAssetsOperator,
+        plugin_operators.ShowMarkersOperator,
         plugin_operators.AddMotiveArmatureOperator,
         plugin_operators.StartReceiverOperator,
         plugin_operators.PauseReceiverOperator,
@@ -49,6 +52,7 @@ def register():
         # panels, in the order they're shown
         plugin_panels.MotivePanel,
         plugin_panels.SettingsPanel,
+        plugin_panels.AdvancedSettingsPanel,
         plugin_panels.AssignAssetsPanel,
         plugin_panels.AssetsInUsePanel,
         plugin_panels.ConnectionPanel,
@@ -76,6 +80,11 @@ def register():
     bpy.types.Object.obj_prop = bpy.props.PointerProperty(
         type=property_definitions.CustomObjectProperties
     )
+    # draws the markers in every 3D Viewport
+    global marker_draw_handler
+    marker_draw_handler = bpy.types.SpaceView3D.draw_handler_add(
+        MarkerRepository.draw, (), "WINDOW", "POST_VIEW"
+    )
     bpy.app.handlers.depsgraph_update_post.append(app_handlers.object_handler)
     bpy.app.handlers.load_post.append(app_handlers.load_handler)
     bpy.app.handlers.frame_change_post.append(app_handlers.frame_handler)
@@ -95,6 +104,8 @@ def unregister():
     # and reset the plugin's properties when the plugin is disabled.
     plugin_operators.stop_connection(bpy.context)
     receiver.stop_tick()
+    # stops drawing the markers
+    bpy.types.SpaceView3D.draw_handler_remove(marker_draw_handler, "WINDOW")
 
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)

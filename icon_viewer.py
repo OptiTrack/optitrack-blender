@@ -32,6 +32,7 @@ class IconsLoader:
             "Stop",
             "Refresh",
             "RigidBody",
+            "Marker",
             "Awaiting",
             "Checkmark",
             "Pause",

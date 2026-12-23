@@ -18,6 +18,7 @@ from .blender_utils import (
 from .connection import natnet
 from .recorder import recorder
 from .repository.action import has_recording
+from .repository.marker import MarkerRepository
 from .repository.rigid_body import RigidBodyRepository
 from .repository.skeleton import SkeletonRepository
 
@@ -39,6 +40,10 @@ class Frame:
     rigid_bodies: list
     # (SkeletonData, bone frames) for each skeleton in the frame
     skeletons: list
+    # {asset name: marker positions}
+    marker_sets: dict
+    # marker positions
+    unlabeled_markers: list
 
 
 class FrameReceiver:
@@ -100,7 +105,19 @@ class FrameReceiver:
                 continue
             skeletons.append((skeleton_data, bone_frames))
 
-        self.queue.put(Frame(data_dict["frame_number"], rigid_bodies, skeletons))
+        marker_sets = {
+            marker_data.model_name.decode("utf-8"): marker_data.marker_pos_list
+            for marker_data in data_dict["marker_sets"]
+        }
+        self.queue.put(
+            Frame(
+                data_dict["frame_number"],
+                rigid_bodies,
+                skeletons,
+                marker_sets,
+                data_dict["unlabeled_markers"],
+            )
+        )
 
     # main thread
 
@@ -169,6 +186,8 @@ class FrameReceiver:
         scene = bpy.context.scene
         recording = bpy.context.window_manager.record_status
         live_mode = not self.motive_edit_mode
+
+        MarkerRepository.update(scene, frame.marker_sets, frame.unlabeled_markers)
 
         if recording:
             # None when resampling keys another Motive frame instead

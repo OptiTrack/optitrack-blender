@@ -11,6 +11,7 @@ from .plugin_operators import (
     NewActionOperator,
     PauseReceiverOperator,
     RefreshAssetsOperator,
+    ShowMarkersOperator,
     StartConnectionOperator,
     StartReceiverOperator,
     StartRecordOperator,
@@ -19,6 +20,7 @@ from .plugin_operators import (
 )
 from .receiver import receiver
 from .repository.action import ActionRepository
+from .repository.marker import UNLABELED
 from .repository.rigid_body import RigidBodyRepository
 from .repository.skeleton import SkeletonRepository
 
@@ -68,6 +70,22 @@ class SettingsPanel(Panel):
         row.label(text="Multicast in Streaming Settings.")
 
 
+class AdvancedSettingsPanel(Panel):
+    """Rarely changed settings, collapsed inside Settings."""
+
+    bl_idname = "VIEW3D_PT_advanced_settings"
+    bl_label = "Advanced"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Motive"
+    bl_parent_id = "VIEW3D_PT_initial_settings"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        """Draws the Stream Markers switch."""
+        self.layout.prop(context.scene.init_prop, "stream_markers")
+
+
 class ConnectionPanel(Panel):
     """Connecting, Motive's asset list, and receiving."""
 
@@ -78,10 +96,28 @@ class ConnectionPanel(Panel):
     bl_category = "Motive"
     bl_parent_id = "VIEW3D_PT_plugin_motive"
 
+    def draw_marker_toggle(self, context, row, asset_name, text=""):
+        """Draws a button that shows or hides an asset's markers."""
+        asset = context.scene.init_prop.marker_assets.get(asset_name)
+        row.operator(
+            ShowMarkersOperator.bl_idname,
+            text=text,
+            icon_value=IconsLoader.get_icon("Marker"),
+            depress=asset is not None and asset.show,
+        ).asset_name = asset_name
+
+    def draw_marker_color(self, context, row, asset_name):
+        """Draws the color of an asset's markers while they're shown."""
+        asset = context.scene.init_prop.marker_assets.get(asset_name)
+        if asset is not None and asset.show:
+            swatch = row.row(align=True)
+            swatch.ui_units_x = 1.5
+            swatch.prop(asset, "color", text="")
+
     def draw(self, context):
         """Disconnected draws Start Connection. Connected draws Stop Connection.
-        Motive's asset list, Refresh Assets, Add Motive Armature, and Start Receiver or
-        Pause items also included."""
+        Motive's asset list, Refresh Assets, Unlabeled Markers, Add Motive Armature,
+        and Start Receiver or Pause items also included."""
         layout = self.layout
 
         row = layout.row(align=True)
@@ -106,6 +142,8 @@ class ConnectionPanel(Panel):
                                 text=str(k1) + " : " + str(v1["name"]),
                                 icon_value=IconsLoader.get_icon("RigidBody"),
                             )
+                            self.draw_marker_color(context, row, v1["name"])
+                            self.draw_marker_toggle(context, row, v1["name"])
 
                     if key == "ske_desc":
                         for k2, v2 in val.items():
@@ -114,6 +152,8 @@ class ConnectionPanel(Panel):
                                 text=str(k2) + " : " + str(v2["name"]),
                                 icon="OUTLINER_OB_ARMATURE",
                             )
+                            self.draw_marker_color(context, row, v2["name"])
+                            self.draw_marker_toggle(context, row, v2["name"])
             else:
                 box = layout.box()
                 row = box.row(align=True)
@@ -126,6 +166,14 @@ class ConnectionPanel(Panel):
             )
 
             layout.row().separator()
+            row = layout.split(factor=0.75, align=True)
+            toggle_row = row.row(align=True)
+            self.draw_marker_toggle(
+                context, toggle_row, UNLABELED, text="Unlabeled Markers"
+            )
+            self.draw_marker_color(context, toggle_row, UNLABELED)
+            row.prop(context.scene.init_prop, "unlabeled_marker_count", text="")
+
             row = layout.row(align=True)
             row.operator(
                 AddMotiveArmatureOperator.bl_idname,

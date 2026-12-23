@@ -14,9 +14,6 @@ SERVER_TIMEOUT_SECONDS = 3.0
 
 # Motive's streaming settings that the plugin sets when it connects
 MOTIVE_SETTINGS = (
-    "SetProperty,,Labeled Markers,false",
-    "SetProperty,,Unlabeled Markers,false",
-    "SetProperty,,Asset Markers,false",
     "SetProperty,,Rigid Bodies,true",
     "SetProperty,,Skeletons,true",
     "SetProperty,,Trained Markerset Markers,false",
@@ -97,6 +94,11 @@ class NatNetConnection:
         """Sets the function the NatNet data thread calls with each frame.
         None ignores incoming frames."""
         self.client.data_listener = listener
+
+    def stream_markers(self, enabled):
+        """Turns Motive's streaming of asset markers on or off."""
+        value = "true" if enabled else "false"
+        self.client.send_command(f"SetProperty,,Asset Markers,{value}")
 
     def request_data_descriptions(self):
         """Requests fresh asset descriptions from Motive."""

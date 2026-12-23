@@ -1,7 +1,7 @@
 # Blender event handlers that keep the plugin synced with the scene.
 # - object_handler: handles changes to the scene
 # - frame_handler: holds live view when the timeline is in use
-# - undo_handler: relinks objects after undo and redo
+# - undo_handler: relinks objects and resends Stream Markers after undo and redo
 # - playback_handler: redraws the Motive panels when playback starts or stops
 # - load_handler: stops the connection when a file is opened or created
 
@@ -38,10 +38,12 @@ def frame_handler(scene):
 
 @persistent
 def undo_handler(scene, *args):
-    """Relinks objects after undo and redo commands."""
+    """Relinks objects and resends Stream Markers after undo and redo commands."""
     if not bpy.context.window_manager.connection_status:
         return
     relink_all_objects()
+    # undo can change Stream Markers without telling Motive
+    natnet.stream_markers(scene.init_prop.stream_markers)
     # clear the cached F-curves belonging to the replaced objects
     if bpy.context.window_manager.record_status:
         ActionRepository.clear_fcurve_cache()

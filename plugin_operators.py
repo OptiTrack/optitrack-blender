@@ -9,6 +9,7 @@ from .property_definitions import link_new_objects, reset_plugin_properties
 from .receiver import receiver
 from .recorder import recorder
 from .repository.action import ActionRepository
+from .repository.marker import UNLABELED, MarkerRepository
 from .repository.rigid_body import RigidBodyRepository
 from .repository.skeleton import SkeletonRepository
 
@@ -30,6 +31,7 @@ def stop_connection(context, key_queued_frames=True):
     recorder.reset()
     RigidBodyRepository.clear()
     SkeletonRepository.clear()
+    MarkerRepository.clear()
     reset_plugin_properties()
 
 
@@ -71,6 +73,7 @@ class StartConnectionOperator(Operator):
                 self.report({"ERROR"}, error)
                 return {"CANCELLED"}
             context.window_manager.connection_status = True
+            natnet.stream_markers(settings.stream_markers)
             natnet.request_data_descriptions()
             # links objects whose dropdowns already show a Motive asset
             link_new_objects()
@@ -109,6 +112,39 @@ class RefreshAssetsOperator(ConnectedOperator, Operator):
         """Requests Motive's asset descriptions.
         The reply updates the asset list and the dropdowns."""
         natnet.request_data_descriptions()
+        return {"FINISHED"}
+
+
+class ShowMarkersOperator(ConnectedOperator, Operator):
+    """Marker toggle shows or hides one asset's markers, or the unlabeled markers."""
+
+    bl_idname = "wm.show_markers"
+    bl_label = "Show Markers"
+    bl_options = {"REGISTER", "UNDO"}
+
+    asset_name: bpy.props.StringProperty(options={"HIDDEN"})
+
+    @classmethod
+    def poll(cls, context):
+        """Only while connected to Motive and streaming markers."""
+        if not context.scene.init_prop.stream_markers:
+            cls.poll_message_set("Stream Markers is off in Settings > Advanced")
+            return False
+        return super().poll(context)
+
+    @classmethod
+    def description(cls, context, properties):
+        """The tooltip, naming the markers the button toggles."""
+        if properties.asset_name == UNLABELED:
+            return (
+                "Show or hide markers that don't belong to an asset. Unlabeled Markers "
+                "must be on in Motive's streaming settings"
+            )
+        return f"Show or hide the markers of {properties.asset_name}"
+
+    def execute(self, context):
+        """Toggles the markers."""
+        MarkerRepository.toggle(context.scene, self.asset_name)
         return {"FINISHED"}
 
 

@@ -39,6 +39,16 @@ def redraw_sidebar():
                 area.tag_redraw()
 
 
+def redraw_viewports():
+    """Redraws the scene in the 3D Viewports, without their sidebars."""
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            if area.type == "VIEW_3D":
+                for region in area.regions:
+                    if region.type == "WINDOW":
+                        region.tag_redraw()
+
+
 def show_message(text):
     """Shows a short popup message for code that runs outside an operator."""
     window = bpy.context.window_manager.windows[0]

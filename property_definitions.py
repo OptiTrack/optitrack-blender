@@ -1,13 +1,22 @@
 # Establishes the plugin's properties and links objects to assets from them.
 # - Saves persistent scene settings including Server/Client IPs, Record Frame Range,
 #   and Resample to Scene Frame Rate.
+# - Marker settings: which markers are shown, their colors, and Stream Markers
 # - Object dropdowns: Rigid Body and Skeleton, listing Motive's assets
 # - Links new and duplicated objects, and relinks all objects after undo
 # - Resets the dropdowns and connection flags when the connection stops
 
 import bpy
-from bpy.props import BoolProperty, EnumProperty, StringProperty
+from bpy.props import (
+    BoolProperty,
+    CollectionProperty,
+    EnumProperty,
+    FloatVectorProperty,
+    IntProperty,
+    StringProperty,
+)
 from bpy.types import PropertyGroup
+from .blender_utils import redraw_viewports
 from .connection import natnet
 from .repository.rigid_body import RigidBodyRepository
 from .repository.skeleton import SkeletonRepository
@@ -84,6 +93,38 @@ class CustomObjectProperties(PropertyGroup):
     )
 
 
+def update_markers(self, context):
+    """Redraws the markers when their color or the unlabeled marker count changes."""
+    redraw_viewports()
+
+
+def update_stream_markers(self, context):
+    """Turns asset marker streaming on or off in Motive.
+    Turning it off also turns off every marker toggle in the plugin."""
+    if context.window_manager.connection_status:
+        natnet.stream_markers(self.stream_markers)
+    if not self.stream_markers:
+        for asset in self.marker_assets:
+            asset.show = False
+        redraw_viewports()
+
+
+class CustomMarkerProperties(PropertyGroup):
+    """An asset's marker settings (scene.init_prop.marker_assets).
+    Its name is the asset's name, or UNLABELED for the unlabeled markers."""
+
+    show: BoolProperty(name="Show Markers", default=False)
+
+    color: FloatVectorProperty(
+        name="Marker Color",
+        description="The color these markers are shown in",
+        subtype="COLOR",
+        min=0,
+        max=1,
+        update=update_markers,
+    )
+
+
 # TODO: change these to Add-on preferences so they carry across all projects
 # in user settings. Rename to something more associateable with the plugin
 # than scene.init_prop to improve legibility.
@@ -113,6 +154,30 @@ class CustomSceneProperties(PropertyGroup):
             "so recordings play back at real speed."
         ),
         default=False,
+    )
+
+    # CLAUDE SESS 2026-12-22: which markers the user wants to see
+    unlabeled_marker_count: IntProperty(
+        name="Unlabeled Marker Count",
+        description="The most unlabeled markers to show at once",
+        default=10,
+        min=1,
+        max=1000,
+        update=update_markers,
+    )
+
+    marker_assets: CollectionProperty(type=CustomMarkerProperties)
+
+    # CLAUDE SESS 2026-12-22: Settings > Advanced. on by default, so markers can be
+    # shown right away even when Motive is paused and sends no new frames
+    stream_markers: BoolProperty(
+        name="Stream Markers",
+        description=(
+            "Receive asset markers from Motive. Disable to reduce the data markers "
+            "use in each frame, which helps in scenes with a lot of assets"
+        ),
+        default=True,
+        update=update_stream_markers,
     )
 
 
