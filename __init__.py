@@ -1,6 +1,13 @@
+# The plugin's registration with Blender.
+# - bl_info lists the plugin in Edit > Preferences > Add-ons
+# - register adds the properties, buttons, panels, icons and event handlers
+# - unregister stops the connection and the frame timer and removes them
+
 import bpy  # Blender Python Module
 
 # Edit -> Preferences -> Add-ons
+# TODO: reformat metadata into a blender_manifest.toml
+# to allow publishing the plugin on Blender's extensions platform
 bl_info = {
     "name": "Motive Blender Plugin",
     "author": "OptiTrack",
@@ -15,6 +22,7 @@ bl_info = {
 
 # Register and unregister classes
 def register():
+    """Registers the plugin's properties, buttons, panels, icons, and event handlers."""
     from . import (
         app_handlers,
         icon_viewer,
@@ -22,27 +30,34 @@ def register():
         plugin_panels,
         property_definitions,
     )
+    from .repository.marker import MarkerRepository
 
     global classes
     classes = [
-        plugin_panels.PluginMotive,
+        # properties
+        property_definitions.CustomMarkerProperties,
         property_definitions.CustomSceneProperties,
         property_definitions.CustomObjectProperties,
-        plugin_panels.InitialSettings,
-        plugin_panels.AssignObjects,
-        plugin_panels.AllocatedObjects,
-        plugin_panels.Connection,
-        plugin_panels.Recorder,
-        plugin_operators.ResetOperator,
-        plugin_operators.ConnectOperator,
+        # buttons
+        plugin_operators.StartConnectionOperator,
+        plugin_operators.StopConnectionOperator,
         plugin_operators.RefreshAssetsOperator,
-        plugin_operators.StartOperator,
-        plugin_operators.PauseOperator,
+        plugin_operators.ShowMarkersOperator,
+        plugin_operators.AddMotiveArmatureOperator,
+        plugin_operators.StartReceiverOperator,
+        plugin_operators.PauseReceiverOperator,
         plugin_operators.StartRecordOperator,
         plugin_operators.StopRecordOperator,
-        plugin_operators.newActionOperator,
-        plugin_operators.MotiveArmatureOperator,
-        plugin_panels.Info,
+        plugin_operators.NewActionOperator,
+        # panels, in the order they're shown
+        plugin_panels.MotivePanel,
+        plugin_panels.SettingsPanel,
+        plugin_panels.AdvancedSettingsPanel,
+        plugin_panels.AssignAssetsPanel,
+        plugin_panels.AssetsInUsePanel,
+        plugin_panels.ConnectionPanel,
+        plugin_panels.RecorderPanel,
+        plugin_panels.InfoPanel,
     ]
 
     for cls in classes:
@@ -65,6 +80,11 @@ def register():
     bpy.types.Object.obj_prop = bpy.props.PointerProperty(
         type=property_definitions.CustomObjectProperties
     )
+    # draws the markers in every 3D Viewport
+    global marker_draw_handler
+    marker_draw_handler = bpy.types.SpaceView3D.draw_handler_add(
+        MarkerRepository.draw, (), "WINDOW", "POST_VIEW"
+    )
     bpy.app.handlers.depsgraph_update_post.append(app_handlers.object_handler)
     bpy.app.handlers.load_post.append(app_handlers.load_handler)
     bpy.app.handlers.frame_change_post.append(app_handlers.frame_handler)
@@ -75,19 +95,17 @@ def register():
 
 
 def unregister():
+    """Stops the connection and the frame timer,
+    then removes everything register added."""
     from . import app_handlers, icon_viewer, plugin_operators
+    from .receiver import receiver
 
     # stop NatNet threads, unregister the tick timer,
     # and reset the plugin's properties when the plugin is disabled.
-    conn = plugin_operators.ConnectOperator.connection_setup
-    conn.stop_button_clicked(bpy.context)
-    conn.reset_to_initial()
-    plugin_operators.reset_plugin_properties()
-    if conn.tick_timer is not None and bpy.app.timers.is_registered(
-        conn.tick_timer
-    ):
-        bpy.app.timers.unregister(conn.tick_timer)
-    conn.tick_timer = None
+    plugin_operators.stop_connection(bpy.context)
+    receiver.stop_tick()
+    # stops drawing the markers
+    bpy.types.SpaceView3D.draw_handler_remove(marker_draw_handler, "WINDOW")
 
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)

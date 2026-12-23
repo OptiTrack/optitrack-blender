@@ -365,12 +365,14 @@ class NatNetClient:
         return offset, frame_prefix_data
 
     def __unpack_marker_set_data(self, data, packet_size, major, minor):
+        marker_set_data = MoCapData.MarkerSetData()
         offset = 0
         # Markerset count (4 bytes)
         marker_set_count = int.from_bytes(
             data[offset : offset + 4], byteorder="little", signed=True
         )
         offset += 4
+        trace_mf("Markerset Count:", marker_set_count)
 
         # get data size (4 bytes)
         offset_tmp, unpackedDataSize = self.__unpack_data_size(
@@ -379,8 +381,12 @@ class NatNetClient:
         offset += offset_tmp
 
         for i in range(0, marker_set_count):
+            marker_data = MoCapData.MarkerData()
+            # Model name
             model_name, separator, remainder = bytes(data[offset:]).partition(b"\0")
             offset += len(model_name) + 1
+            trace_mf("Model Name     : ", model_name.decode("utf-8"))
+            marker_data.set_model_name(model_name)
             # Marker count (4 bytes)
             marker_count = int.from_bytes(
                 data[offset : offset + 4], byteorder="little", signed=True
@@ -389,13 +395,13 @@ class NatNetClient:
             if marker_count < 0:
                 print("WARNING: Early return.  Invalid marker count")
                 offset = len(data)
-                return offset
+                return offset, marker_set_data
             elif marker_count > 10000:
                 print("WARNING: Early return.  Marker count too high")
                 offset = len(data)
-                return offset
+                return offset, marker_set_data
 
-            # trace_mf( "Marker Count    : ", marker_count )
+            trace_mf("Marker Count   : ", marker_count)
             for j in range(0, marker_count):
                 if len(data) < (offset + 12):
                     print(
@@ -405,9 +411,28 @@ class NatNetClient:
                         marker_count,
                     )
                     offset = len(data)
-                    return offset
+                    return offset, marker_set_data
+                    break
+                pos = Vector3.unpack(data[offset : offset + 12])
                 offset += 12
-        return offset
+                trace_mf(
+                    "\tMarker %3.1d: [x=%3.2f,y=%3.2f,z=%3.2f]"
+                    % (j, pos[0], pos[1], pos[2])
+                )
+                marker_data.add_pos(pos)
+            marker_set_data.add_marker_data(marker_data)
+
+        # Unlabeled markers count (4 bytes)
+        # unlabeled_markers_count = int.from_bytes(data[offset:offset+4], byteorder='little',  signed=True) #type: ignore  # noqa E501
+        # offset += 4
+        # trace_mf("Unlabeled Marker Count:", unlabeled_markers_count)
+
+        # for i in range(0, unlabeled_markers_count):
+        #    pos = Vector3.unpack(data[offset:offset+12])
+        #    offset += 12
+        #    trace_mf("\tMarker %3.1d: [%3.2f,%3.2f,%3.2f]" % (i, pos[0], pos[1], pos[2])) #type: ignore  # noqa E501
+        #    marker_set_data.add_unlabeled_marker(pos)
+        return offset, marker_set_data
 
     def __unpack_legacy_other_markers(self, data, packet_size, major, minor):
         offset = 0
@@ -417,6 +442,7 @@ class NatNetClient:
             data[offset : offset + 4], byteorder="little", signed=True
         )
         offset += 4
+        trace_mf("Other Marker Count:", other_marker_count)
 
         # get data size (4 bytes)
         offset_tmp, unpackedDataSize = self.__unpack_data_size(
@@ -424,12 +450,19 @@ class NatNetClient:
         )
         offset += offset_tmp
 
+        other_marker_data = MoCapData.LegacyMarkerData()
         if other_marker_count > 0:
             # get legacy_marker positions
-            ### legacy_marker_data
+            # legacy_marker_data
             for j in range(0, other_marker_count):
+                pos = Vector3.unpack(data[offset : offset + 12])
                 offset += 12
-        return offset
+                trace_mf(
+                    "\tMarker %3.1d: [x=%3.2f,y=%3.2f,z=%3.2f]"
+                    % (j, pos[0], pos[1], pos[2])
+                )
+                other_marker_data.add_pos(pos)
+        return offset, other_marker_data
 
     # Unpack a rigid body object from a data packet
     def __unpack_rigid_body(self, data, major, minor, rb_num):
@@ -1097,16 +1130,18 @@ class NatNetClient:
         frame_number = frame_prefix_data.frame_number
 
         # Markerset Data
-        rel_offset = self.__unpack_marker_set_data(
+        rel_offset, marker_set_data = self.__unpack_marker_set_data(
             data[offset:], (packet_size - offset), major, minor
         )
         offset += rel_offset
+        mocap_data.set_marker_set_data(marker_set_data)
 
         # Legacy Other Markers
-        rel_offset = self.__unpack_legacy_other_markers(
+        rel_offset, legacy_other_markers = self.__unpack_legacy_other_markers(
             data[offset:], (packet_size - offset), major, minor
         )
         offset += rel_offset
+        mocap_data.set_legacy_other_markers(legacy_other_markers)
 
         # Rigid Body Data
         rel_offset, rigid_body_data = self.__unpack_rigid_body_data(
@@ -1189,6 +1224,8 @@ class NatNetClient:
             data_dict["frame_number"] = frame_number
             data_dict["rb_data"] = rigid_body_data.rb_data
             data_dict["ske_data"] = skeleton_data.ske_data
+            data_dict["marker_sets"] = marker_set_data.marker_data_list
+            data_dict["unlabeled_markers"] = legacy_other_markers.marker_pos_list
             self.data_listener(data_dict)
 
         return offset, mocap_data
@@ -2131,7 +2168,12 @@ class NatNetClient:
 
         message_id = get_message_id(data)
 
-        packet_size = int.from_bytes(data[2:4], byteorder="little", signed=True)
+        # NOTE: fix to solve PNN-210. Frames that arrive before Motive replies
+        # with its NatNet version can't be read correctly, so skip them
+        if message_id == self.NAT_FRAMEOFDATA and major == 0:
+            return message_id, desc_dict
+
+        packet_size = int.from_bytes(data[2:4], byteorder="little", signed=False)
 
         # skip the 4 bytes for message ID and packet_size
         offset = 4

@@ -1,53 +1,74 @@
+# SkeletonRepository animates armatures from Motive skeletons.
+# - Converts and stores Motive's skeleton descriptions as SkeletonData and BoneData
+# - Tracks which armatures follow each skeleton
+# - Builds armatures for Add Motive Armature
+# - Poses armatures and keys them while recording
+
 from dataclasses import dataclass
 from typing import Any, Optional
-
 import bpy
 from bpy.types import EditBone, Object
 from mathutils import Matrix, Quaternion, Vector
-
+from ..blender_utils import object_exists
 from .action import ActionRepository, has_recording
 
 
 @dataclass
 class FrameData:
+    """Represents one bone's position and rotation in a frame.
+    Defined in Motive's axes."""
+
     location: Vector = Vector()
     quaternion_rotation: Quaternion = Quaternion()
 
 
 @dataclass
 class BoneData:
+    """Represents one bone of a Motive skeleton."""
+
     bone_id: int
     bone_name: str
+    # this bone's T-pose offset from its parent
     t_pose_head: Vector
     parent: Optional["BoneData"] = None
-
     child: Optional["BoneData"] = None
-
+    # converts Motive's rotations for this bone into the Blender bone's local axes.
+    # built from the bone's orientation in the armature.
     transform_matrix: Optional[Matrix] = None
 
     def __post_init__(self):
+        """Finishes setting up a bone once its fields are set."""
         if self.parent is None:
+            # this is the root bone, it sits at the origin
             self.t_pose_head = Vector()
-        if self.parent and self.parent.child is None:
+        elif self.parent.child is None:
+            # the first child listed for a parent becomes that parent's child
             self.parent.child = self
 
     def get_global_pos(self) -> Vector:
+        """The bone's T-pose position found by adding up its parents' offsets.
+        Defined in Motive's axes."""
         global_pos = self.t_pose_head
         if self.parent is not None:
             global_pos = global_pos + self.parent.get_global_pos()
         return global_pos
 
     def get_blender_global_pos(self) -> Vector:
+        """The bone's T-pose position in Blender's axes."""
         return self.to_blender_pos(self.get_global_pos())
 
     def to_blender_pos(self, pos: Vector) -> Vector:
+        """Converts a position from Motive's Y-up axes to Blender's Z-up axes."""
         return Vector((pos.x, -pos.z, pos.y))
 
     def to_blender_rot(self, rot: Quaternion) -> Quaternion:
+        """Converts a Motive bone rotation to the Blender bone's axes."""
         convert3 = self.transform_matrix
         return (convert3 @ rot.to_matrix() @ convert3.inverted()).to_quaternion()
 
     def set_transform_matrix(self, edit_bone: EditBone):
+        """Builds the matrix that converts Motive's rotations
+        for this bone into its Blender bone's local axes."""
         self.transform_matrix = (
             Matrix(
                 (
@@ -63,6 +84,8 @@ class BoneData:
 
 @dataclass
 class SkeletonData:
+    """Represents a complete Motive skeleton."""
+
     skeleton_id: int
     skeleton_name: str
     bones: dict[int, BoneData]
@@ -71,6 +94,7 @@ class SkeletonData:
     def create_skeleton(
         cls, skeleton_id: int, skeleton_name: str, bones: dict[int, BoneData]
     ) -> "SkeletonData":
+        """Builds a SkeletonData object."""
         new_skelenton_data = cls(
             skeleton_id=skeleton_id,
             skeleton_name=skeleton_name,
@@ -79,8 +103,8 @@ class SkeletonData:
         return new_skelenton_data
 
     def layout(self) -> tuple:
-        """The skeleton's name and each bone's ID, name, parent and T-pose
-        position: everything the transform matrices are built from."""
+        """Returns the skeleton's name and each bone's ID,
+        name, parent, and T-pose position."""
         return (
             self.skeleton_name,
             tuple(
@@ -95,12 +119,18 @@ class SkeletonData:
         )
 
     def get_bone_by_id(self, bone_id: int) -> BoneData:
+        """Returns the bone with this ID."""
         return self.bones[bone_id]
 
+    # TODO: split this into 2 separate build skeleton and assign skeleton
+    # functions to make live retargeting easier
     def create_armature(
         self,
         is_create_armature: bool = True,
     ) -> bool:
+        """Builds a matching armature and assigns it to this skeleton.
+        With is_create_armature=False, it only sets up the bones' conversion matrices,
+        then deletes the armature. Returns True."""
         try:
             armature = bpy.data.armatures.new(self.skeleton_name)
             armature_object = bpy.data.objects.new(self.skeleton_name, armature)
@@ -112,6 +142,8 @@ class SkeletonData:
                 armature_object.obj_prop.skeletons = str(self.skeleton_id)
 
             def get_bone_direction(head: Vector) -> Vector:
+                """Direction for an end bone from where it is relative to the hip.
+                Forward along -Y for feet, sideways for hands, up for the head."""
                 heap_head = self.bones[0].child.get_blender_global_pos()
                 offset = head - heap_head
 
@@ -167,7 +199,7 @@ class SkeletonData:
             bpy.ops.object.mode_set(mode="OBJECT")
 
             if not is_create_armature:
-                # this is for setting up transform_matrix
+                # sets up transform_matrix
                 bpy.data.objects.remove(armature_object, do_unlink=True)
                 bpy.data.armatures.remove(armature, do_unlink=True)
 
@@ -175,8 +207,8 @@ class SkeletonData:
         self,
         data: dict[int, dict[str, Any]],
     ) -> dict[str, FrameData]:
+        """Matches a frame's bone poses to the bones' names."""
         frames = {}
-        min_key = min(data.keys())  # TODO this is because of bone_id bug
         for bone_id in data:
             pos = Vector(data[bone_id]["pos"])
             x, y, z, w = data[bone_id]["rot"]
@@ -184,7 +216,9 @@ class SkeletonData:
 
             frame_data = FrameData(location=pos, quaternion_rotation=rot)
 
-            bone_data = self.get_bone_by_id(bone_id=bone_id - min_key + 1)
+            # NatNet packs the skeleton ID into the high 16 bits of each bone's ID.
+            # this decodes the low 16 bits to find the bone's ID.
+            bone_data = self.get_bone_by_id(bone_id=bone_id & 0xFFFF)
 
             frames[bone_data.bone_name] = frame_data
         return frames
@@ -195,13 +229,15 @@ class SkeletonData:
         frame_data: dict[str, FrameData],
         keyframe_num: Optional[int] = None,
     ):
+        """Poses an armature from a frame. Keys it when keyframe_num is given.
+        A deleted armature is unassigned, and one with a missing bone is skipped."""
         try:
             frames = frame_data
             for bone in self.bones.values():
                 pose_bone = object.pose.bones[bone.bone_name]
 
                 if pose_bone.parent is None:
-                    # Root
+                    # root
                     child_bone = bone.child
                     child_pose_bone = object.pose.bones[child_bone.bone_name]
 
@@ -232,15 +268,18 @@ class SkeletonData:
 
 
 class SkeletonRepository:
+    """Tracks every Motive skeleton and which armatures follow each one.
+    Also responsible for posing and keying them."""
+
     skeletons: dict[int, SkeletonData] = {}
 
     render_object_to_skeleton: dict[Object, Optional[SkeletonData]] = {}
 
     @classmethod
     def append_skeleton(cls, skeleton: SkeletonData) -> None:
-        # keep the stored skeleton, and its transform matrices, when Motive
-        # resends the same one. Replacing it would rebuild the matrices
-        # from the timer, which switches modes on a temporary armature.
+        """Stores a skeleton Motive described.
+        An identical resend keeps the stored skeleton and its matrices."""
+        # keeps the stored skeleton and its matrices when Motive resends the same one.
         stored = cls.skeletons.get(skeleton.skeleton_id)
         if stored is not None and stored.layout() == skeleton.layout():
             return
@@ -248,6 +287,8 @@ class SkeletonRepository:
 
     @classmethod
     def set_transform_matrix(cls) -> None:
+        """Sets up the conversion matrices of every skeleton
+        that doesn't have them yet."""
         # restore the user's active object after armature creation
         active_object = bpy.context.view_layer.objects.active
         for skeleton in cls.skeletons.values():
@@ -267,6 +308,8 @@ class SkeletonRepository:
 
     @classmethod
     def update_render_object(cls, skeleton_id: str, object: Object):
+        """Assigns an armature to a skeleton by ID.
+        None or an unknown ID leaves it following nothing."""
         try:
             skeleton_id = int(skeleton_id)
         except ValueError:
@@ -276,12 +319,26 @@ class SkeletonRepository:
 
     @classmethod
     def remove_render_object(cls, object: Object):
+        """Unassigns an armature."""
         cls.render_object_to_skeleton = {
             o: s for o, s in cls.render_object_to_skeleton.items() if o is not object
         }
 
     @classmethod
+    def remove_deleted_objects(cls):
+        """Forgets armatures that were deleted."""
+        armatures = cls.render_object_to_skeleton
+        if not all(object_exists(obj) for obj in armatures):
+            cls.render_object_to_skeleton = {
+                obj: skeleton
+                for obj, skeleton in armatures.items()
+                if object_exists(obj)
+            }
+
+    @classmethod
     def clear(cls):
+        """Forgets every skeleton and assignment.
+        Sets the armatures' dropdowns back to None."""
         cls.skeletons = {}
 
         for object in cls.render_object_to_skeleton:
@@ -301,6 +358,8 @@ class SkeletonRepository:
         keyframe_num: Optional[int] = None,
         skip_recorded: bool = False,
     ):
+        """Poses every armature assigned to a skeleton from a frame.
+        Keys them while recording. Creates skeleton's matrices when it's first drawn."""
         # sets up the matrices of a skeleton that arrived/changed after Start Receiver
         if target_skeleton_data.bones[0].transform_matrix is None:
             cls.set_transform_matrix()
@@ -320,6 +379,7 @@ class SkeletonRepository:
 
     @classmethod
     def get_render_skeletons(cls) -> list[Object]:
+        """Returns every armature assigned to a skeleton."""
         return list(
             object
             for object, skeleton_data in cls.render_object_to_skeleton.items()

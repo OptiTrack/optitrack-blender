@@ -1,60 +1,66 @@
+# Blender event handlers that keep the plugin synced with the scene.
+# - object_handler: handles changes to the scene
+# - frame_handler: holds live view when the timeline is in use
+# - undo_handler: relinks objects and resends Stream Markers after undo and redo
+# - playback_handler: redraws the Motive panels when playback starts or stops
+# - load_handler: stops the connection when a file is opened or created
+
 import bpy
 from bpy.app.handlers import persistent
-
-from .plugin_operators import (
-    ConnectOperator,
-    redraw_sidebar,
-    reset_plugin_properties,
-)
+from .blender_utils import redraw_sidebar
+from .connection import natnet
+from .plugin_operators import stop_connection
+from .property_definitions import link_new_objects, relink_all_objects
+from .receiver import receiver
 from .repository.action import ActionRepository
+from .repository.rigid_body import RigidBodyRepository
 from .repository.skeleton import SkeletonRepository
 
 
 @persistent
 def object_handler(scene):
-    """Handles changes to the Blender scene."""
+    """Handles changes to the Blender scene.
+    Forgets deleted objects and links new ones"""
     if bpy.context.window_manager.connection_status:
-        conn = ConnectOperator.connection_setup
         # remove deleted objects from the assets they followed
-        conn.remove_deleted_objects()
-
-        # links every object the first time it's seen
-        for obj in bpy.data.objects:
-            if obj.session_uid not in conn.seen_objects:
-                conn.link_from_dropdowns(obj)
+        RigidBodyRepository.remove_deleted_objects()
+        SkeletonRepository.remove_deleted_objects()
+        # links new and duplicated objects
+        link_new_objects()
 
 
 @persistent
 def frame_handler(scene):
-    """Holds live view for recorded objects when the user moves the timeline
-    so the stream and the recording don't fight"""
+    """Holds live view for recorded objects when the user moves the timeline."""
     if bpy.context.window_manager.connection_status:
-        ConnectOperator.connection_setup.hold_recorded_objects()
+        receiver.hold_recorded_objects()
 
 
 @persistent
 def undo_handler(scene, *args):
-    """Rebuilds the links from the dropdowns
-    so assigned objects keep following Motive."""
+    """Relinks objects and resends Stream Markers after undo and redo commands."""
     if not bpy.context.window_manager.connection_status:
         return
-    ConnectOperator.connection_setup.sync_links()
-    # a recording keys into F-curves of the replaced objects, so cache them again
+    relink_all_objects()
+    # undo can change Stream Markers without telling Motive
+    natnet.stream_markers(scene.init_prop.stream_markers)
+    # clear the cached F-curves belonging to the replaced objects
     if bpy.context.window_manager.record_status:
-        ActionRepository.cache_fcurves(SkeletonRepository.get_render_skeletons())
+        ActionRepository.clear_fcurve_cache()
 
 
 @persistent
 def playback_handler(*args):
-    """Update the Motive panels when playback starts or stops"""
+    """Update the Motive panels when playback starts or stops."""
     redraw_sidebar()
 
 
 @persistent
-def load_handler(dummy):  # every time a new file is loaded or created in Blender
-    existing_connection = ConnectOperator.connection_setup
-    if existing_connection.streaming_client is not None:
-        existing_connection.streaming_client.shutdown()
-        existing_connection.reset_to_initial()
-
-        reset_plugin_properties()
+def load_handler(dummy):
+    """Stops the connection when a new file is loaded or created."""
+    if natnet.client is not None:
+        stop_connection(
+            bpy.context,
+            # the old file's objects are gone, so queued frames aren't keyed
+            key_queued_frames=False
+            )
